@@ -36,9 +36,8 @@ def send_sms_to_tenants(tenants, notice_title: str, notice_content: str):
             from twilio.rest import Client
             client = Client(sid, token)
             for tenant in tenants:
-                phone = tenant.phone.strip()
-                if not phone.startswith("+"):
-                    phone = "+91" + phone  # India default
+                digits = "".join(char for char in tenant.phone if char in "0123456789")
+                phone = f"+91{digits}" if len(digits) == 10 else f"+{digits}"
                 client.messages.create(body=message, from_=from_, to=phone)
         except Exception as e:
             logger.warning("Notice SMS send failed: %s", type(e).__name__)

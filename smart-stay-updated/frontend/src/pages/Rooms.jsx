@@ -1,3 +1,4 @@
+import { localDate } from '../dates'
 import { useEffect, useMemo, useState } from 'react'
 import { Plus, BedDouble, Settings, Trash2, X, IndianRupee, DoorOpen, UsersRound } from 'lucide-react'
 import api from '../api/axios'
@@ -18,7 +19,7 @@ export default function Rooms() {
   const [showAdd, setShowAdd] = useState(false)
   const [showConfig, setShowConfig] = useState(false)
   const [form, setForm] = useState({ room_number: '', sharing_type: '2', base_rent: '', total_beds: '' })
-  const [rentForm, setRentForm] = useState({ sharing_type: '2', rent_amount: '', effective_date: new Date().toISOString().split('T')[0] })
+  const [rentForm, setRentForm] = useState({ sharing_type: '2', rent_amount: '', effective_date: localDate() })
 
   const load = () => {
     api.get('/rooms/').then(response => setRooms(response.data)).catch(() => {})

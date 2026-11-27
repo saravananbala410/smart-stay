@@ -47,6 +47,7 @@ export default function App() {
           <Route path="payments"              element={<Payments />} />
           <Route path="reports"               element={<Reports />} />
         </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   )

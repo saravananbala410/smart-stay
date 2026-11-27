@@ -4,7 +4,7 @@ Multi-tenant: Every table has hostel_id for data isolation
 v3.0 - Added PaymentTransaction for individual transaction logs
 """
 
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Date, Enum, ForeignKey, Text, Index, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Date, Enum, ForeignKey, Text, Index, LargeBinary, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
@@ -75,6 +75,13 @@ class Tenant(Base):
     room         = relationship("Room", back_populates="tenants")
     payments     = relationship("Payment", back_populates="tenant", cascade="all, delete")
     transactions = relationship("PaymentTransaction", back_populates="tenant", cascade="all, delete")
+
+
+class TenantAttachment(Base):
+    __tablename__ = "tenant_attachments"
+    key = Column(String(80), primary_key=True)
+    content = Column(LargeBinary, nullable=False)
+
 
 class RentConfiguration(Base):
     __tablename__ = "rent_configurations"

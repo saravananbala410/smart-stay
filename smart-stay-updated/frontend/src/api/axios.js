@@ -13,7 +13,12 @@ export function apiAssetUrl(path) {
 
 const api = axios.create({
   baseURL: configuredApiUrl || '',
+  timeout: 20000,
 })
+
+export function clearSession() {
+  for (const key of ['token', 'hostel_id', 'hostel_name']) localStorage.removeItem(key)
+}
 
 api.interceptors.request.use(cfg => {
   const token = localStorage.getItem('token')
@@ -32,8 +37,12 @@ api.interceptors.request.use(cfg => {
 api.interceptors.response.use(
   r => r,
   err => {
-    if (err.response?.status === 401) {
-      localStorage.clear()
+    const token = localStorage.getItem('token')
+    if (err.response?.status === 401 && token && err.config?.url?.startsWith('/api/')
+      && !window.location.pathname.startsWith('/pay/')
+      && err.config.headers.Authorization === `Bearer ${token}`) {
+      clearSession()
+      window.location.replace('/login')
     }
     return Promise.reject(err)
   }

@@ -1,6 +1,9 @@
 # Local environment and secrets
 **/.env
 **/.env.backup
+**/.dev.vars
+**/.dev.vars.*
+**/.wrangler/
 
 # Python
 **/.venv/
@@ -19,7 +22,6 @@
 # Frontend dependencies and build output
 **/node_modules/
 **/dist/
-/smart-stay-updated/package-lock.json
 
 # Generated QA artifacts
 **/output/

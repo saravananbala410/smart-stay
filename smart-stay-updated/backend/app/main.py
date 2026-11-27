@@ -4,16 +4,21 @@ FastAPI Backend - Main Entry Point
 v3.0 — All 9 fixes + bonus features applied
 """
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 import os
+from pathlib import Path
 from sqlalchemy import inspect, text
-from app.database import engine, Base
+from sqlalchemy.orm import Session
+from app import models
+from app.database import engine, Base, get_db
 from app.routers import hostels, rooms, tenants, payments, dashboard, reports, notices, feedback
 from app.routers.electricity import router as electricity_router
 from app.routers.invoices    import router as invoices_router
+from app.utils.file_upload import UPLOAD_DIR, attachment_key, local_attachment_path
 
 def _ensure_runtime_schema():
     """Small backwards-compatible migration for existing local databases."""
@@ -93,8 +98,8 @@ try:
 except Exception as exc:
     print(f"[database] Payment uniqueness index skipped or failed: {exc}")
 
-for d in ["uploads", "uploads/photos", "uploads/aadhaar"]:
-    os.makedirs(d, exist_ok=True)
+for directory in ("photos", "aadhaar"):
+    (UPLOAD_DIR / directory).mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(
     title="Smart-Stay API",
@@ -115,7 +120,20 @@ app.add_middleware(
 )
 app.add_middleware(GZipMiddleware, minimum_size=1000)
 
-app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+@app.get("/uploads/photos/{name}", include_in_schema=False)
+def uploaded_photo(name: str, db: Session = Depends(get_db)):
+    key = attachment_key(f"photos/{name}", "photos")
+    image_types = {
+        ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+        ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif",
+        ".heic": "image/heic", ".heif": "image/heif", ".bmp": "image/bmp",
+    }
+    media_type = image_types.get(Path(name).suffix.lower(), "application/octet-stream")
+    headers = {"X-Content-Type-Options": "nosniff"}
+    stored = db.get(models.TenantAttachment, key)
+    if stored is not None:
+        return Response(stored.content, media_type=media_type, headers=headers)
+    return FileResponse(local_attachment_path(key), media_type=media_type, headers=headers)
 
 app.include_router(hostels.router,      prefix="/auth",             tags=["Auth"])
 app.include_router(dashboard.router,    prefix="/api/dashboard",    tags=["Dashboard"])
@@ -128,11 +146,6 @@ app.include_router(electricity_router,  prefix="/api/charges",      tags=["Charg
 app.include_router(invoices_router,     prefix="/api/invoice",      tags=["Invoice"])
 app.include_router(feedback.router,     prefix="/api/feedback",     tags=["Feedback"])
 
-@app.get("/")
-def root():
-    return {"message": "Smart-Stay API v3.0 is running! 🏠", "docs": "/docs"}
-
-
 @app.get("/health")
 def health():
     """Verify that the API can reach its configured database without exposing credentials."""
@@ -142,3 +155,33 @@ def health():
         "status": "healthy",
         "database": engine.url.get_backend_name(),
     }
+
+
+frontend_dist = Path(os.getenv("FRONTEND_DIST", Path(__file__).resolve().parents[2] / "frontend" / "dist"))
+if (frontend_dist / "index.html").is_file():
+    app.mount("/assets", StaticFiles(directory=frontend_dist / "assets"), name="frontend-assets")
+
+    @app.get("/manifest.webmanifest", include_in_schema=False)
+    @app.get("/sw.js", include_in_schema=False)
+    @app.get("/icon-192.png", include_in_schema=False)
+    @app.get("/icon-512.png", include_in_schema=False)
+    def frontend_install_asset(request: Request):
+        return FileResponse(frontend_dist / request.url.path.lstrip("/"), headers={"Cache-Control": "no-cache"})
+
+    @app.get("/", include_in_schema=False)
+    @app.get("/login", include_in_schema=False)
+    @app.get("/register", include_in_schema=False)
+    @app.get("/forgot-password", include_in_schema=False)
+    @app.get("/reset-password", include_in_schema=False)
+    @app.get("/rooms", include_in_schema=False)
+    @app.get("/tenants", include_in_schema=False)
+    @app.get("/tenants/{tenant_id:int}", include_in_schema=False)
+    @app.get("/reports", include_in_schema=False)
+    @app.get("/payments", include_in_schema=False)
+    @app.get("/pay/{token}", include_in_schema=False)
+    def frontend():
+        return FileResponse(frontend_dist / "index.html", headers={"Cache-Control": "no-cache"})
+else:
+    @app.get("/")
+    def root():
+        return {"message": "Smart-Stay API is running", "docs": "/docs"}

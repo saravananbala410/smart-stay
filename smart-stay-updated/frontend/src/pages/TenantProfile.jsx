@@ -1,18 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ArrowLeft, Phone, Calendar, Home, Receipt, Clock, RefreshCw, UserX, ShieldCheck, CreditCard, AlertCircle, CheckCircle2 } from 'lucide-react'
-import api, { API_ORIGIN, apiAssetUrl } from '../api/axios'
+import { ArrowLeft, Phone, Calendar, Home, Receipt, Clock, RefreshCw, UserX, ShieldCheck, CreditCard, AlertCircle, CheckCircle2, Pencil } from 'lucide-react'
+import api, { apiAssetUrl } from '../api/axios'
+import { apiErrorMessage } from '../api/errors'
+import { displayDate } from '../dates'
+import TenantEditor from '../components/TenantEditor'
+import { openInvoice } from '../api/invoices'
 import toast from 'react-hot-toast'
 
 function fmt(n) { return Number(n || 0).toLocaleString('en-IN') }
-
-function resolvePhoto(url) {
-  if (!url) return null
-  if (url.startsWith('http')) return url
-  let c = url.replace(/^\//, '')
-  if (!c.startsWith('uploads/')) c = `uploads/${c}`
-  return apiAssetUrl(c)
-}
 
 export default function TenantProfile() {
   const { id }   = useParams()
@@ -21,37 +17,67 @@ export default function TenantProfile() {
   const [payments, setPayments]  = useState(null)
   const [imgErr,   setImgErr]    = useState(false)
   const [tab,      setTab]       = useState('ledger')  // 'ledger' | 'txlog'
+  const [editing, setEditing] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const [profileError, setProfileError] = useState('')
+  const [paymentsError, setPaymentsError] = useState('')
+  const [updatingStatus, setUpdatingStatus] = useState(false)
 
-  const reload = () => {
-    api.get(`/tenants/${id}`).then(r => { setTenant(r.data); setImgErr(false) }).catch(() => navigate('/tenants'))
-    api.get(`/tenants/${id}/payments`).then(r => setPayments(r.data)).catch(() => {})
-  }
-  useEffect(() => { reload() }, [id])
+  const reload = () => setRefresh(value => value + 1)
+  useEffect(() => {
+    const controller = new AbortController()
+    const options = { signal: controller.signal }
+    setProfileError('')
+    setPaymentsError('')
+    api.get(`/tenants/${id}`, options).then(({ data }) => {
+      setTenant(data)
+      setImgErr(false)
+    }).catch(error => {
+      if (!controller.signal.aborted) setProfileError(apiErrorMessage(error, 'Could not load tenant'))
+    })
+    api.get(`/tenants/${id}/payments`, options).then(({ data }) => setPayments(data)).catch(error => {
+      if (!controller.signal.aborted) setPaymentsError(apiErrorMessage(error, 'Could not load payment history'))
+    })
+    return () => controller.abort()
+  }, [id, refresh])
 
-  const markVacated = async () => {
-    if (!confirm('Mark as Vacated? Their bed will be freed.')) return
-    try { await api.patch(`/tenants/${id}`, { status: 'Vacated' }); toast.success('Tenant vacated'); reload() }
-    catch { toast.error('Failed') }
-  }
-  const reActivate = async () => {
-    if (!confirm('Re-activate this tenant?')) return
-    try { await api.patch(`/tenants/${id}`, { status: 'Active' }); toast.success('Tenant re-activated ✅'); reload() }
-    catch { toast.error('Failed') }
-  }
-  const openInvoice = async (monthYear) => {
+  const changeStatus = async status => {
+    if (!confirm(status === 'Vacated' ? 'Mark this tenant as vacated and free their bed?' : 'Reactivate this tenant?')) return
+    setUpdatingStatus(true)
     try {
-      const { data } = await api.get(`/invoice/token/${id}?month_year=${monthYear}`)
-      window.open(`${API_ORIGIN}/api/invoice/view/${data.hostel_id}/${id}/${monthYear}?token=${data.token}&expires=${data.expires}`, '_blank', 'noopener,noreferrer')
-    } catch { toast.error('Could not open invoice') }
+      await api.patch(`/tenants/${id}`, { status })
+      toast.success(status === 'Vacated' ? 'Tenant marked as vacated' : 'Tenant reactivated')
+      reload()
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Could not change tenant status'))
+    } finally { setUpdatingStatus(false) }
   }
 
-  if (!tenant) return (
-    <div className="flex items-center justify-center py-24 text-slate-300">
-      <div className="text-center"><div className="animate-spin text-4xl mb-3">⏳</div><p className="text-sm">Loading profile…</p></div>
+  const downloadAadhaar = async () => {
+    try {
+      const { data } = await api.get(tenant.aadhaar_pdf_url, { responseType: 'blob' })
+      const url = URL.createObjectURL(data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'aadhaar.pdf'
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) {
+      toast.error(apiErrorMessage(error, 'Could not download Aadhaar PDF'))
+    }
+  }
+
+  if (profileError || !tenant || String(tenant.tenant_id) !== id) return (
+    <div className="page-shell">
+      {profileError ? <div className="card space-y-3 p-6">
+        <p role="alert" className="text-rose-700">{profileError}</p>
+        <button className="btn-ghost" onClick={reload}>Try again</button>
+        <button className="btn-ghost" onClick={() => navigate('/tenants')}>Back to tenants</button>
+      </div> : <p role="status" className="py-12 text-center text-slate-600">Loading profile…</p>}
     </div>
   )
 
-  const photoUrl  = resolvePhoto(tenant.photo_url)
+  const photoUrl = apiAssetUrl(tenant.photo_url)
   const isActive  = tenant.status === 'Active'
 
   return (
@@ -63,7 +89,7 @@ export default function TenantProfile() {
 
       {/* ─── PROFILE CARD ─── */}
       <div className="card p-4 sm:p-6">
-        <div className="flex flex-col sm:flex-row items-start gap-5">
+        <div className="flex flex-col items-start gap-4 sm:flex-row sm:gap-5">
 
           {/* Avatar */}
           <div className="w-20 h-20 flex-shrink-0">
@@ -77,26 +103,29 @@ export default function TenantProfile() {
           </div>
 
           {/* Info */}
-          <div className="flex-1 min-w-0">
+          <div className="w-full min-w-0 flex-1">
             <div className="flex items-start justify-between gap-3 flex-wrap">
               <div>
-                <h1 className="text-xl font-bold text-slate-900">{tenant.name}</h1>
+                <h1 className="page-title break-words">{tenant.name}</h1>
                 <span className={`badge mt-1 ${isActive ? 'badge-green' : 'badge-slate'}`}>
                   {isActive ? <><ShieldCheck size={11}/>Active</> : <><UserX size={11}/>Vacated</>}
                 </span>
               </div>
-              <div className="flex w-full sm:w-auto gap-2">
+              <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+                <button onClick={() => setEditing(true)} disabled={updatingStatus} className="btn-primary flex-1 sm:flex-none">
+                  <Pencil size={15}/> Edit details
+                </button>
                 {isActive
-                  ? <button onClick={markVacated} className="btn-danger btn-sm w-full sm:w-auto"><UserX size={12}/> Mark Vacated</button>
-                  : <button onClick={reActivate}  className="btn-success btn-sm w-full sm:w-auto"><RefreshCw size={12}/> Re-activate</button>
+                  ? <button onClick={() => changeStatus('Vacated')} disabled={updatingStatus} className="btn-danger flex-1 sm:flex-none"><UserX size={15}/> Mark vacated</button>
+                  : <button onClick={() => changeStatus('Active')} disabled={updatingStatus} className="btn-success flex-1 sm:flex-none"><RefreshCw size={15}/> Reactivate</button>
                 }
               </div>
             </div>
 
             <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-sm text-slate-500">
               <span className="flex items-center gap-2"><Phone size={13} className="text-slate-300"/> {tenant.phone}</span>
-              <span className="flex items-center gap-2"><Calendar size={13} className="text-slate-300"/> Joined {new Date(tenant.joining_date).toLocaleDateString('en-IN')}</span>
-              {tenant.vacated_date && <span className="flex items-center gap-2 text-orange-500"><Calendar size={13}/> Vacated {new Date(tenant.vacated_date).toLocaleDateString('en-IN')}</span>}
+              <span className="flex items-center gap-2"><Calendar size={13} className="text-slate-400"/> Joined {displayDate(tenant.joining_date)}</span>
+              {tenant.vacated_date && <span className="flex items-center gap-2 text-orange-700"><Calendar size={13}/> Vacated {displayDate(tenant.vacated_date)}</span>}
               {tenant.room && <span className="flex items-center gap-2"><Home size={13} className="text-slate-300"/> Room {tenant.room.room_number} · {tenant.room.sharing_type}-sharing · ₹{fmt(tenant.room.base_rent)}/mo</span>}
             </div>
           </div>
@@ -108,15 +137,23 @@ export default function TenantProfile() {
           {tenant.emergency_contact && <div><span className="text-slate-400 text-xs font-semibold uppercase tracking-wide">Emergency</span><p className="font-medium text-slate-700 mt-0.5">{tenant.emergency_contact}</p></div>}
           {tenant.aadhaar_pdf_url && (
             <div className="w-full sm:w-auto sm:ml-auto">
-              <a href={apiAssetUrl(tenant.aadhaar_pdf_url)} target="_blank" rel="noreferrer"
-                className="btn-ghost btn-sm border border-slate-200 w-full sm:w-auto">Aadhaar PDF</a>
+              {tenant.aadhaar_pdf_url.startsWith('/api/') ? (
+                <button onClick={downloadAadhaar} className="btn-ghost border border-slate-200 w-full sm:w-auto">Download Aadhaar PDF</button>
+              ) : (
+                <a href={apiAssetUrl(tenant.aadhaar_pdf_url)} target="_blank" rel="noreferrer"
+                  className="btn-ghost border border-slate-200 w-full sm:w-auto">Open Aadhaar PDF</a>
+              )}
             </div>
           )}
         </div>
       </div>
+      {editing && <TenantEditor tenant={tenant} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); reload() }}/>}
 
       {/* ─── LEDGER SECTION ─── */}
-      {payments && (
+      {paymentsError ? <div className="card p-4">
+        <p role="alert" className="text-rose-700">{paymentsError}</p>
+        <button className="btn-ghost" onClick={reload}>Retry payment history</button>
+      </div> : payments && (
         <div className="card overflow-hidden">
 
           {/* Outstanding banner */}
@@ -204,7 +241,7 @@ export default function TenantProfile() {
                             : <span className="badge-red"><AlertCircle size={11}/> ₹{fmt(p.balance)} due</span>}
                         </td>
                         <td>
-                          <button onClick={() => openInvoice(p.month_year)}
+                          <button onClick={() => openInvoice(id, p.month_year).catch(error => toast.error(apiErrorMessage(error, 'Could not open invoice')))}
                             title="Open invoice" className="btn-icon text-blue-400 hover:text-blue-700">
                             <Receipt size={14}/>
                           </button>

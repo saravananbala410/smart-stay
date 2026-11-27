@@ -24,7 +24,7 @@ if os.getenv("APP_ENV", "development").lower() == "production" and (
 ALGORITHM   = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours
 
-bearer_scheme = HTTPBearer()
+bearer_scheme = HTTPBearer(auto_error=False)
 
 # ─────────────────────────────────────────
 # Password helpers (Pure Bcrypt Implementation)
@@ -38,7 +38,8 @@ def hash_password(password: str) -> str:
 
 def verify_password(plain: str, hashed: str) -> bool:
     try:
-        plain_bytes = plain.encode('utf-8')
+        # Older bcrypt releases accepted longer passwords by truncating at 72 bytes.
+        plain_bytes = plain.encode('utf-8')[:72]
         hashed_bytes = hashed.encode('utf-8')
         return bcrypt.checkpw(plain_bytes, hashed_bytes)
     except Exception:
@@ -64,16 +65,17 @@ def decode_token(token: str):
 # Dependency: Get current logged-in hostel admin
 # ─────────────────────────────────────────
 def get_current_hostel(
-    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db)
 ):
-    token = credentials.credentials
-    payload = decode_token(token)
+    token = credentials.credentials if credentials else None
+    payload = decode_token(token) if token else None
 
     if not payload:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token. Please login again."
+            detail="Invalid or expired token. Please login again.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     hostel_id = payload.get("hostel_id")

@@ -6,55 +6,70 @@ FIX #6: Welcome SMS on registration
 """
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks
+from fastapi.responses import FileResponse, Response
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 from typing import Optional
 from datetime import date
-import os, uuid, logging
+import logging
+import os
 
 from app.database import get_db
 from app import models, schemas
 from app.auth import get_current_hostel
 from app.billing import monthly_rent, payment_snapshots, tenant_account_totals
-from app.utils.file_upload import upload_to_cloudinary
+from app.utils.file_upload import (
+    STORE_UPLOADS_IN_DATABASE, attachment_key, database_attachment, local_attachment_path,
+    read_attachment, save_attachment,
+)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
 
-UPLOAD_DIR = "uploads"
-BASE_URL   = os.getenv("BASE_URL", "http://localhost:8000")
-
-
-def save_file_locally(file_bytes: bytes, filename: str, subfolder: str) -> str:
-    folder = os.path.join(UPLOAD_DIR, subfolder)
-    os.makedirs(folder, exist_ok=True)
-    ext  = filename.rsplit(".", 1)[-1] if "." in filename else "bin"
-    name = f"{uuid.uuid4()}.{ext}"
-    path = os.path.join(folder, name)
-    with open(path, "wb") as f:
-        f.write(file_bytes)
-    return f"uploads/{subfolder}/{name}"
-
-
-def resolve_photo_url(photo_url: Optional[str]) -> Optional[str]:
-    """
-    FIX #4: Always return a fully-qualified URL.
-    Handles:
-      - None / empty → None
-      - Already http(s) URL (Cloudinary) → as-is
-      - "uploads/photos/xxx.png"  → BASE_URL/uploads/photos/xxx.png
-      - "photos/xxx.png"          → BASE_URL/uploads/photos/xxx.png  (legacy path)
-      - "/uploads/photos/xxx.png" → BASE_URL/uploads/photos/xxx.png
-    """
+def resolve_attachment_url(photo_url: Optional[str]) -> Optional[str]:
     if not photo_url:
         return None
-    if photo_url.startswith("http"):
+    if photo_url.startswith(("https://", "http://")):
         return photo_url
-    # Strip leading slash
     clean = photo_url.lstrip("/")
-    # If path is missing the "uploads/" prefix (legacy stored as "photos/xxx.png")
     if not clean.startswith("uploads/"):
         clean = f"uploads/{clean}"
-    return f"{BASE_URL}/{clean}"
+    return f"/{clean}"
+
+
+def normalize_tenant_details(details: dict) -> dict:
+    cleaned = details.copy()
+    if "name" in cleaned:
+        name = cleaned["name"].strip()
+        if not 2 <= len(name) <= 100:
+            raise HTTPException(status_code=422, detail="Enter a name between 2 and 100 characters")
+        cleaned["name"] = name
+    for field, label in (("phone", "Phone"), ("emergency_contact", "Emergency contact"), ("aadhaar_number", "Aadhaar number")):
+        if field not in cleaned:
+            continue
+        value = cleaned[field] or ""
+        if field == "emergency_contact" and not value.strip():
+            cleaned[field] = None
+            continue
+        digits = "".join(char for char in value if char in "0123456789")
+        minimum, maximum = (12, 12) if field == "aadhaar_number" else (10, 15)
+        if not minimum <= len(digits) <= maximum or any(char not in "0123456789 +()-" for char in value):
+            requirement = "12 digits" if minimum == maximum else "10 to 15 digits"
+            raise HTTPException(status_code=422, detail=f"{label} must contain {requirement}")
+        cleaned[field] = digits
+    return cleaned
+
+
+def ensure_aadhaar_available(db: Session, hostel_id: int, aadhaar_number: str, tenant_id: int | None = None):
+    query = db.query(models.Tenant.tenant_id).filter(
+        models.Tenant.hostel_id == hostel_id,
+        models.Tenant.aadhaar_number == aadhaar_number,
+        models.Tenant.status == models.TenantStatus.active,
+    )
+    if tenant_id is not None:
+        query = query.filter(models.Tenant.tenant_id != tenant_id)
+    if query.first():
+        raise HTTPException(status_code=409, detail="An active tenant with this Aadhaar number already exists")
 
 
 def _send_welcome_sms(tenant, hostel_name: str):
@@ -73,14 +88,13 @@ def _send_welcome_sms(tenant, hostel_name: str):
         try:
             from twilio.rest import Client
             client = Client(sid, token)
-            phone  = tenant.phone.strip()
-            if not phone.startswith("+"):
-                phone = "+91" + phone
+            digits = "".join(char for char in tenant.phone if char in "0123456789")
+            phone = f"+91{digits}" if len(digits) == 10 else f"+{digits}"
             client.messages.create(body=message, from_=from_, to=phone)
         except Exception as e:
             logger.warning("Welcome SMS failed: %s", type(e).__name__)
     else:
-        logger.info("Welcome SMS skipped; provider not configured (phone suffix: %s)", tenant.phone[-4:])
+        logger.info("Welcome SMS skipped; provider not configured")
 
 
 @router.post("/", status_code=201)
@@ -99,71 +113,64 @@ async def create_tenant(
 ):
     hid = current_hostel.hostel_id
 
-    clean_name = name.strip()
-    phone_digits = "".join(char for char in phone if char.isdigit())
-    aadhaar_digits = "".join(char for char in aadhaar_number if char.isdigit())
-    if len(clean_name) < 2:
-        raise HTTPException(status_code=422, detail="Tenant name is required")
-    if not 10 <= len(phone_digits) <= 15:
-        raise HTTPException(status_code=422, detail="Enter a valid 10 to 15 digit phone number")
-    if len(aadhaar_digits) != 12:
-        raise HTTPException(status_code=422, detail="Aadhaar number must contain exactly 12 digits")
-    duplicate = db.query(models.Tenant).filter(
-        models.Tenant.hostel_id == hid,
-        models.Tenant.aadhaar_number == aadhaar_digits,
-        models.Tenant.status == "Active",
-    ).first()
-    if duplicate:
-        raise HTTPException(status_code=409, detail="An active tenant with this Aadhaar number already exists")
+    details = normalize_tenant_details({
+        "name": name, "phone": phone, "aadhaar_number": aadhaar_number,
+        "emergency_contact": emergency_contact,
+    })
+    _get_available_room(db, hid, room_id)
+    ensure_aadhaar_available(db, hid, details["aadhaar_number"])
 
-    room = db.query(models.Room).filter(
-        models.Room.room_id   == room_id,
-        models.Room.hostel_id == hid
-    ).first()
-    if not room:
-        raise HTTPException(status_code=404, detail="Room not found")
-    if room.occupied_beds >= room.total_beds:
-        raise HTTPException(status_code=400, detail="Room is full. No vacant beds.")
+    photo_attachment = await read_attachment(photo, pdf=False) if photo else None
+    pdf_attachment = await read_attachment(aadhaar_pdf, pdf=True) if aadhaar_pdf else None
+    files = {}
+    database_files = []
+    for attachment, folder in ((photo_attachment, "photos"), (pdf_attachment, "aadhaar")):
+        if not attachment:
+            continue
+        if STORE_UPLOADS_IN_DATABASE:
+            stored = database_attachment(attachment, folder)
+            database_files.append(stored)
+            files[folder] = stored.key
+        else:
+            files[folder] = await save_attachment(attachment, folder)
 
-    photo_url = aadhaar_pdf_url = None
-
-    if photo:
-        try:
-            photo_url = await upload_to_cloudinary(photo, folder="photos")
-            if not photo_url or "placeholder.com" in photo_url:
-                photo.file.seek(0)
-                photo_bytes = await photo.read()
-                photo_url = save_file_locally(photo_bytes, photo.filename or "photo.jpg", "photos")
-        except Exception:
-            try:
-                photo_bytes = await photo.read()
-            except Exception:
-                photo.file.seek(0); photo_bytes = photo.file.read()
-            photo_url = save_file_locally(photo_bytes, photo.filename or "photo.jpg", "photos")
-
-    if aadhaar_pdf:
-        try:
-            aadhaar_pdf_url = await upload_to_cloudinary(aadhaar_pdf, folder="aadhaar")
-            if not aadhaar_pdf_url or "placeholder.com" in aadhaar_pdf_url:
-                aadhaar_pdf.file.seek(0)
-                pdf_bytes = await aadhaar_pdf.read()
-                aadhaar_pdf_url = save_file_locally(pdf_bytes, aadhaar_pdf.filename or "doc.pdf", "aadhaar")
-        except Exception:
-            pdf_bytes = await aadhaar_pdf.read()
-            aadhaar_pdf_url = save_file_locally(pdf_bytes, aadhaar_pdf.filename or "doc.pdf", "aadhaar")
-
+    lock_tenant_changes(db, hid)
+    room = _get_available_room(db, hid, room_id)
+    ensure_aadhaar_available(db, hid, details["aadhaar_number"])
+    db.add_all(database_files)
     tenant = models.Tenant(
-        hostel_id=hid, room_id=room_id, name=clean_name, phone=phone_digits,
-        aadhaar_number=aadhaar_digits, emergency_contact=emergency_contact,
-        photo_url=photo_url, aadhaar_pdf_url=aadhaar_pdf_url,
+        hostel_id=hid, room_id=room_id, **details,
+        photo_url=files.get("photos"), aadhaar_pdf_url=files.get("aadhaar"),
         joining_date=joining_date, status="Active"
     )
     db.add(tenant)
-    room.occupied_beds += 1
+    room.occupied_beds = (room.occupied_beds or 0) + 1
     db.commit()
     db.refresh(tenant)
     background_tasks.add_task(_send_welcome_sms, tenant, current_hostel.name)
     return {"message": "Tenant added successfully", "tenant_id": tenant.tenant_id}
+
+
+def lock_tenant_changes(db: Session, hostel_id: int):
+    # Serialize occupancy and Aadhaar changes for this property on PostgreSQL and SQLite.
+    db.execute(update(models.Hostel).where(models.Hostel.hostel_id == hostel_id)
+               .values(hostel_id=models.Hostel.hostel_id))
+
+
+def _get_room(db: Session, hostel_id: int, room_id: int):
+    room = db.query(models.Room).filter(
+        models.Room.room_id == room_id, models.Room.hostel_id == hostel_id,
+    ).populate_existing().first()
+    if room is None:
+        raise HTTPException(status_code=404, detail="Room not found")
+    return room
+
+
+def _get_available_room(db: Session, hostel_id: int, room_id: int):
+    room = _get_room(db, hostel_id, room_id)
+    if (room.occupied_beds or 0) >= room.total_beds:
+        raise HTTPException(status_code=409, detail="Room is full. Choose a room with a vacant bed.")
+    return room
 
 
 @router.get("/")
@@ -185,7 +192,7 @@ def list_tenants(
     query = query.filter(models.Tenant.status == (status or "Active"))
 
     result = []
-    for t in query.all():
+    for t in query.order_by(models.Tenant.name, models.Tenant.tenant_id).all():
         result.append({
             "tenant_id"  : t.tenant_id,
             "name"       : t.name,
@@ -193,7 +200,7 @@ def list_tenants(
             "status"     : t.status,
             "joining_date": t.joining_date,
             "vacated_date": t.vacated_date,
-            "photo_url"  : resolve_photo_url(t.photo_url),   # FIX #4
+            "photo_url"  : resolve_attachment_url(t.photo_url),   # FIX #4
             "room"       : {"room_number": t.room.room_number, "sharing_type": t.room.sharing_type} if t.room else None
         })
     return result
@@ -218,8 +225,12 @@ def get_tenant(
         "phone"            : t.phone,
         "aadhaar_number"   : t.aadhaar_number,
         "emergency_contact": t.emergency_contact,
-        "photo_url"        : resolve_photo_url(t.photo_url),          # FIX #4
-        "aadhaar_pdf_url"  : resolve_photo_url(t.aadhaar_pdf_url),
+        "photo_url"        : resolve_attachment_url(t.photo_url),          # FIX #4
+        "aadhaar_pdf_url"  : (
+            resolve_attachment_url(t.aadhaar_pdf_url)
+            if t.aadhaar_pdf_url and t.aadhaar_pdf_url.startswith(("http://", "https://"))
+            else f"/api/tenants/{tenant_id}/aadhaar" if t.aadhaar_pdf_url else None
+        ),
         "joining_date"     : t.joining_date,
         "vacated_date"     : t.vacated_date,
         "status"           : t.status,
@@ -230,6 +241,29 @@ def get_tenant(
     }
 
 
+
+@router.get("/{tenant_id}/aadhaar")
+def download_aadhaar(
+    tenant_id: int,
+    db: Session = Depends(get_db),
+    current_hostel: models.Hostel = Depends(get_current_hostel),
+):
+    stored_url = db.query(models.Tenant.aadhaar_pdf_url).filter_by(
+        tenant_id=tenant_id, hostel_id=current_hostel.hostel_id,
+    ).scalar()
+    if not stored_url:
+        raise HTTPException(status_code=404, detail="Attachment not found")
+    key = attachment_key(stored_url, "aadhaar")
+    headers = {
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": 'attachment; filename="aadhaar.pdf"',
+    }
+    stored = db.get(models.TenantAttachment, key)
+    if stored is not None:
+        return Response(stored.content, media_type="application/pdf", headers=headers)
+    return FileResponse(local_attachment_path(key), media_type="application/pdf", headers=headers)
+
+
 @router.patch("/{tenant_id}")
 def update_tenant(
     tenant_id: int,
@@ -237,27 +271,48 @@ def update_tenant(
     db: Session = Depends(get_db),
     current_hostel: models.Hostel = Depends(get_current_hostel)
 ):
+    hid = current_hostel.hostel_id
+    lock_tenant_changes(db, hid)
     t = db.query(models.Tenant).filter(
         models.Tenant.tenant_id == tenant_id,
-        models.Tenant.hostel_id == current_hostel.hostel_id
+        models.Tenant.hostel_id == hid,
     ).first()
     if not t:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
-    if payload.status == "Vacated" and t.status == "Active":
-        if t.room:
-            t.room.occupied_beds = max(0, t.room.occupied_beds - 1)
-        t.vacated_date = date.today()
-    elif payload.status == "Active" and t.status == "Vacated":
-        # Re-activate tenant
-        if t.room and t.room.occupied_beds < t.room.total_beds:
-            t.room.occupied_beds += 1
-        t.vacated_date = None
+    changes = payload.model_dump(exclude_unset=True, exclude={"room_id", "status"})
+    for field in ("name", "phone", "aadhaar_number", "joining_date"):
+        if field in changes and changes[field] is None:
+            raise HTTPException(status_code=422, detail=f"{field.replace('_', ' ').capitalize()} is required")
+    changes = normalize_tenant_details(changes)
 
-    if payload.status:
-        t.status = payload.status
-    if payload.phone:
-        t.phone = payload.phone
+    was_active = t.status == models.TenantStatus.active
+    status = models.TenantStatus(payload.status.value) if payload.status else t.status
+    is_active = status == models.TenantStatus.active
+    room_id = payload.room_id if payload.room_id is not None else t.room_id
+    is_moving = room_id != t.room_id
+    if is_active and (is_moving or not was_active):
+        if room_id is None:
+            raise HTTPException(status_code=422, detail="Assign a room before reactivating this tenant")
+        new_room = _get_available_room(db, hid, room_id)
+        new_room.occupied_beds = (new_room.occupied_beds or 0) + 1
+    elif is_moving:
+        _get_room(db, hid, room_id)
+
+    aadhaar = changes.get("aadhaar_number", t.aadhaar_number)
+    if is_active and (not was_active or aadhaar != t.aadhaar_number):
+        ensure_aadhaar_available(db, hid, aadhaar, t.tenant_id)
+
+    vacated_date = (date.today() if was_active else t.vacated_date) if not is_active else None
+    if vacated_date and changes.get("joining_date", t.joining_date) > vacated_date:
+        raise HTTPException(status_code=422, detail="Joining date must be on or before the vacated date")
+    if was_active and (is_moving or not is_active) and t.room:
+        t.room.occupied_beds = max(0, (t.room.occupied_beds or 0) - 1)
+    t.status = status
+    t.room_id = room_id
+    t.vacated_date = vacated_date
+    for field, value in changes.items():
+        setattr(t, field, value)
 
     db.commit()
     return {"message": "Tenant updated successfully"}

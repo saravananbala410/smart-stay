@@ -151,6 +151,76 @@ class PaymentApiFlowTests(unittest.IsolatedAsyncioTestCase):
             with patch.dict(os.environ, {"FRONTEND_PUBLIC_URL": ""}, clear=False):
                 self.assertEqual(_public_origin(), "https://smart-stay.example")
 
+    async def test_tenant_edit_room_capacity_and_attachment_access(self):
+        async def register(email):
+            response = await self.client.post("/auth/register", json={
+                "name": "Tenant Test Stay", "owner_name": "Owner",
+                "email": email, "password": "StrongPassword123!",
+            })
+            self.assertEqual(response.status_code, 201, response.text)
+            return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+        async def add_room(headers, number):
+            response = await self.client.post("/api/rooms/", headers=headers, json={
+                "room_number": number, "sharing_type": "2", "base_rent": 6000, "total_beds": 1,
+            })
+            self.assertEqual(response.status_code, 201, response.text)
+            return response.json()["room_id"]
+
+        headers = await register("resident-edit@example.com")
+        other_headers = await register("other-property@example.com")
+        start_room = await add_room(headers, "A1")
+        destination = await add_room(headers, "A2")
+        foreign_room = await add_room(other_headers, "B1")
+        pdf = b"%PDF-1.4\n synthetic content"
+        png = b"\x89PNG\r\n\x1a\n synthetic content"
+
+        async def add_tenant(aadhaar, room, files=None):
+            result = await self.client.post("/api/tenants/", headers=headers, data={
+                "room_id": str(room), "name": "Sample Resident", "phone": "9876543210",
+                "aadhaar_number": aadhaar, "emergency_contact": "9876500000",
+                "joining_date": "2025-08-01",
+            }, files=files)
+            self.assertEqual(result.status_code, 201, result.text)
+            return f"/api/tenants/{result.json()['tenant_id']}"
+
+        with patch("app.routers.tenants.STORE_UPLOADS_IN_DATABASE", True):
+            tenant = await add_tenant("123456789012", start_room, {
+                "photo": ("photo.png", png, "image/png"),
+                "aadhaar_pdf": ("id.pdf", pdf, "application/pdf"),
+            })
+        conflict = await add_tenant("234567890123", destination)
+
+        async def update_tenant(payload, path=tenant, auth=headers):
+            return await self.client.patch(path, headers=auth, json=payload)
+
+        self.assertEqual((await update_tenant({"room_id": foreign_room})).status_code, 404)
+        self.assertEqual((await update_tenant({"name": "Other record"}, auth=other_headers)).status_code, 404)
+        self.assertEqual((await update_tenant({"room_id": destination})).status_code, 409)
+        self.assertEqual((await update_tenant({"aadhaar_number": "2345 6789 0123"})).status_code, 409)
+        self.assertEqual((await update_tenant({"phone": "invalid"})).status_code, 422)
+        self.assertEqual((await update_tenant({"status": "Vacated"}, path=conflict)).status_code, 200)
+
+        updated = await update_tenant({
+            "name": " Updated Resident ", "room_id": destination, "phone": "+91 9876500012",
+            "aadhaar_number": "3456 7890 1234", "emergency_contact": "", "joining_date": "2025-08-02",
+        })
+        self.assertEqual(updated.status_code, 200, updated.text)
+        details = (await self.client.get(tenant, headers=headers)).json()
+        self.assertEqual(details["name"], "Updated Resident")
+        self.assertEqual(details["phone"], "919876500012")
+        self.assertEqual(details["aadhaar_number"], "345678901234")
+        self.assertIsNone(details["emergency_contact"])
+        self.assertEqual(details["joining_date"], "2025-08-02")
+        self.assertEqual(details["room"]["room_id"], destination)
+        self.assertEqual((await self.client.get(details["photo_url"])).content, png)
+        self.assertEqual((await self.client.get(details["aadhaar_pdf_url"], headers=headers)).content, pdf)
+        self.assertEqual((await self.client.get(details["aadhaar_pdf_url"])).status_code, 401)
+        self.assertEqual((await self.client.get(details["aadhaar_pdf_url"], headers=other_headers)).status_code, 404)
+        self.assertEqual((await update_tenant({"status": "Active"}, path=conflict)).status_code, 409)
+        rooms = (await self.client.get("/api/rooms/", headers=headers)).json()
+        self.assertEqual({room["room_id"]: room["occupied_beds"] for room in rooms}, {start_room: 0, destination: 1})
+
     async def test_reset_password_with_missing_expiry_returns_error(self):
         from app import models
         from app.database import get_db

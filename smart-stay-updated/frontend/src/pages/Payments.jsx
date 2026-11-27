@@ -1,6 +1,9 @@
+import { openInvoice as launchInvoice } from '../api/invoices'
+import { apiErrorMessage } from '../api/errors'
+import { localDate } from '../dates'
 import { Fragment, useEffect, useState } from 'react'
 import { Plus, X, Zap, Droplets, Receipt, FileText, ChevronDown, ChevronUp, AlertCircle, CheckCircle2, Clock, QrCode, Send, ShieldCheck, Download, Copy, ExternalLink, CircleX } from 'lucide-react'
-import api, { API_ORIGIN, apiAssetUrl } from '../api/axios'
+import api, { apiAssetUrl } from '../api/axios'
 import toast from 'react-hot-toast'
 
 function Modal({ title, onClose, children }) {
@@ -58,7 +61,7 @@ export default function Payments() {
   const [elecBills,    setElecBills]    = useState([])
   const [addCharges,   setAddCharges]   = useState([])
   const [requests,     setRequests]     = useState([])
-  const [month,        setMonth]        = useState(new Date().toISOString().slice(0, 7))
+  const [month,        setMonth]        = useState(localDate().slice(0, 7))
   const [tab,          setTab]          = useState('ledger')   // 'ledger' | 'txlog' | 'charges'
   const [showAdd,      setShowAdd]      = useState(false)
   const [showElec,     setShowElec]     = useState(false)
@@ -131,19 +134,11 @@ export default function Payments() {
     } catch (err) { toast.error(err.response?.data?.detail || 'Failed') }
   }
 
-  const openInvoice = async (p) => {
-    try {
-      const { data } = await api.get(`/invoice/token/${p.tenant_id}?month_year=${p.month_year}`)
-      window.open(`${API_ORIGIN}/api/invoice/view/${data.hostel_id}/${p.tenant_id}/${p.month_year}?token=${data.token}&expires=${data.expires}`, '_blank', 'noopener,noreferrer')
-    } catch { toast.error('Could not open invoice') }
-  }
+  const openInvoice = p => launchInvoice(p.tenant_id, p.month_year)
+    .catch(error => toast.error(apiErrorMessage(error, 'Could not open invoice')))
 
-  const downloadReceipt = async p => {
-    try {
-      const { data } = await api.get(`/invoice/token/${p.tenant_id}?month_year=${p.month_year}`)
-      window.open(`${API_ORIGIN}/api/invoice/download/${data.hostel_id}/${p.tenant_id}/${p.month_year}?token=${data.token}&expires=${data.expires}`, '_blank', 'noopener,noreferrer')
-    } catch { toast.error('Could not download receipt') }
-  }
+  const downloadReceipt = p => launchInvoice(p.tenant_id, p.month_year, true)
+    .catch(error => toast.error(apiErrorMessage(error, 'Could not download receipt')))
 
   const createQr = async p => {
     try {
@@ -170,8 +165,12 @@ export default function Payments() {
   }
 
   const copyText = async text => {
-    await navigator.clipboard.writeText(text)
-    toast.success('Copied')
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success('Copied')
+    } catch {
+      window.prompt('Copy this payment link', text)
+    }
   }
 
   const TABS = [
