@@ -9,6 +9,9 @@ from datetime import datetime
 from app.database import get_db
 from app import models
 from app.auth import get_current_hostel
+from app.plans import FEATURE_PAYMENTS, FEATURE_REMINDERS, FEATURE_REPORTS, FEATURE_NOTICES, require_feature
+
+plan_hostel = require_feature(FEATURE_REPORTS)
 from app.billing import payment_snapshots
 
 router = APIRouter()
@@ -17,7 +20,7 @@ router = APIRouter()
 def get_defaulters(
     month_year: str = None,
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     hid = current_hostel.hostel_id
     if not month_year:
@@ -63,7 +66,7 @@ def get_defaulters(
 def monthly_summary(
     month_year: str = None,
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     hid = current_hostel.hostel_id
     if not month_year:

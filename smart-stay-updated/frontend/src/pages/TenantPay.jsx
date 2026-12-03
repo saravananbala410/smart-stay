@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom'
 import { Building2, CheckCircle2, Clock3, Download, ExternalLink, ShieldCheck, TriangleAlert } from 'lucide-react'
 import api, { apiAssetUrl } from '../api/axios'
 import toast from 'react-hot-toast'
+import { localDate } from '../dates'
 
 const fmt = value => Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
@@ -10,6 +11,7 @@ export default function TenantPay() {
   const { token } = useParams()
   const [request, setRequest] = useState(null)
   const [reference, setReference] = useState('')
+  const [paidOn, setPaidOn] = useState(localDate())
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -33,7 +35,7 @@ export default function TenantPay() {
   const submitReference = async event => {
     event.preventDefault()
     try {
-      const { data } = await api.post(`/payments/payment-request/${token}/submit`, { payer_reference: reference })
+      const { data } = await api.post(`/payments/payment-request/${token}/submit`, { payer_reference: reference.trim(), paid_on: paidOn })
       setRequest(data)
       toast.success('Reference sent to admin for verification')
     } catch (err) { toast.error(err.response?.data?.detail || 'Could not submit reference') }
@@ -85,12 +87,15 @@ export default function TenantPay() {
 
                 <div className="my-5 flex items-center gap-3"><div className="h-px flex-1 bg-slate-200"/><span className="text-[11px] font-bold uppercase text-slate-400">After payment</span><div className="h-px flex-1 bg-slate-200"/></div>
                 {status === 'SUBMITTED' ? (
-                  <div className="rounded-2xl bg-amber-50 p-4 text-center"><Clock3 className="mx-auto text-amber-600"/><h3 className="mt-2 font-bold text-amber-800">Waiting for admin verification</h3><p className="mt-1 text-xs text-amber-700">Reference {request.payer_reference}. This page checks status automatically.</p></div>
+                  <div className="rounded-2xl bg-amber-50 p-4 text-center"><Clock3 className="mx-auto text-amber-600"/><h3 className="mt-2 font-bold text-amber-800">Waiting for admin verification</h3><p className="mt-1 text-xs text-amber-700">Transaction ID <strong>{request.payer_reference}</strong>{request.paid_on ? ` · paid ${new Date(`${request.paid_on}T00:00:00`).toLocaleDateString('en-IN')}` : ''}. Your hostel admin has been notified. This page updates automatically.</p></div>
                 ) : (
                   <form onSubmit={submitReference}>
-                    <label className="label" htmlFor="upi-reference">UPI transaction reference</label>
-                    <input id="upi-reference" className="input" required minLength={4} maxLength={100} value={reference} onChange={e => setReference(e.target.value)} placeholder="Enter 12-digit UPI reference"/>
-                    <button className="btn-success mt-3 w-full"><ShieldCheck size={16}/> Send for verification</button>
+                    <label className="label" htmlFor="upi-reference">UPI transaction ID</label>
+                    <input id="upi-reference" className="input" required minLength={4} maxLength={100} value={reference} onChange={e => setReference(e.target.value)} placeholder="12-digit UPI transaction ID"/>
+                    <p className="mt-1 text-[11px] text-slate-400">Find it in your UPI app under the payment details (UTR / UPI Ref No.).</p>
+                    <label className="label mt-3" htmlFor="paid-on">Payment date</label>
+                    <input id="paid-on" type="date" className="input" required max={localDate()} value={paidOn} onChange={e => setPaidOn(e.target.value)}/>
+                    <button className="btn-success mt-3 w-full"><ShieldCheck size={16}/> Send to hostel admin</button>
                   </form>
                 )}
               </>

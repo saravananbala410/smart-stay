@@ -1,3 +1,38 @@
+# Smart-Stay v4.0 — Subscriptions, payment verification, password reset fixes
+
+## Bug fixes
+- **Server crashed on deploy**: `requests` was imported by the email module but missing from
+  `requirements.txt`, so the Docker image failed at startup. Added.
+- **Forgot password link pointed to localhost** when `FRONTEND_URL` was unset. The link now uses
+  `FRONTEND_PUBLIC_URL`/`FRONTEND_URL`, else the browser's Origin *only if* it is in `ALLOWED_ORIGINS`
+  (a forged Origin can't redirect the token to another site).
+- **Tenant payments were invisible to the admin**: they sat in the 4th tab, filtered by month.
+  Now a "payments waiting for you" panel sits on top of Home and Payments (all months, refreshes
+  every 30 s) showing tenant, amount, **transaction ID, payment date and submission time**, with
+  Received / Not received buttons.
+
+## Payments
+- Tenant enters the UPI transaction ID **and payment date**; the verified transaction is logged on that date.
+- A transaction ID already recorded is rejected at submission time.
+- **Permanent tenant pay link** (`/t/<token>`): Tenant profile → "Send pay link" opens WhatsApp.
+  The tenant bookmarks it and it always opens the current bill; no need to send a new link each month.
+- Transaction log shows Transaction ID and whether the tenant paid by UPI or the admin recorded it.
+
+## Subscriptions (prices and limits in `backend/app/plans.py`)
+| Plan | ₹/month | Rooms | Active tenants | Features |
+|---|---|---|---|---|
+| Free | 0 | 5 | 10 | Rooms, availability, tenant records |
+| Basic | 299 | 15 | 30 | + bills, UPI QR, pay links, receipts, charges |
+| Pro | 599 | 50 | 100 | + WhatsApp reminders, reports, notices |
+| Business | 1199 | ∞ | ∞ | everything |
+
+6 months −5%, 12 months −15%. New sign-ups and existing accounts get a 14-day Pro trial;
+an expired plan falls back to Free (data is kept, paid features lock).
+Purchase: Plans page → UPI QR to `PLATFORM_UPI_ID` → owner submits UTR → you approve at
+`/platform-admin` (emails in `PLATFORM_ADMIN_EMAILS`). Renewing the same plan extends from the current expiry.
+
+---
+
 # Smart-Stay v2.0 — Bug Fixes & New Features
 
 ## Bug Fixes

@@ -1,21 +1,22 @@
 import { useEffect, useState } from 'react'
-import { Users, BedDouble, IndianRupee, AlertTriangle, Building2, Plus, Bell, MapPin, UserMinus, DoorOpen, X, Pencil } from 'lucide-react'
+import { Users, BedDouble, IndianRupee, AlertTriangle, Building2, Plus, Bell, MapPin, DoorOpen, X, Pencil } from 'lucide-react'
 import api, { apiAssetUrl } from '../api/axios'
+import { apiErrorMessage } from '../api/errors'
 import toast from 'react-hot-toast'
+import PendingVerifications from '../components/PendingVerifications'
 
 const fmt = n => Number(n || 0).toLocaleString('en-IN')
 
 function KpiCard({ icon: Icon, label, value, sub, iconBg, iconColor }) {
   return (
-    <div className="stat-card group">
-      <div className="absolute -right-8 -top-8 h-24 w-24 rounded-full bg-indigo-100/35 transition-transform duration-300 group-hover:scale-125"/>
+    <div className="stat-card">
       <div className={`relative p-3 rounded-2xl flex-shrink-0 ring-1 ring-inset ring-black/[0.035] ${iconBg}`}>
         <Icon size={20} strokeWidth={2.2} className={iconColor}/>
       </div>
       <div className="relative min-w-0">
-        <p className="text-[10px] font-extrabold text-slate-500 uppercase tracking-[0.1em]">{label}</p>
-        <p className="mt-1 truncate text-2xl font-black tracking-[-0.04em] text-slate-950 text-money">{value}</p>
-        {sub && <p className="mt-1 text-[11px] font-medium text-slate-400">{sub}</p>}
+        <p className="text-sm font-medium text-slate-600">{label}</p>
+        <p className="mt-1 break-words text-xl font-bold text-slate-950 text-money sm:text-2xl">{value}</p>
+        {sub && <p className="mt-1 text-xs text-slate-600">{sub}</p>}
       </div>
     </div>
   )
@@ -28,35 +29,44 @@ export default function Dashboard() {
   const [showNotice,    setShowNotice]    = useState(false)
   const [showEditHostel,setShowEditHostel]= useState(false)
   const [hostelForm,    setHostelForm]    = useState({ address: '', image_url: '', upi_id: '', payment_due_day: 5 })
+  const [statsError, setStatsError] = useState('')
+  const [noticesError, setNoticesError] = useState('')
 
-  const loadStats = () =>
-    api.get('/dashboard/stats').then(r => {
+  const loadStats = () => {
+    setStatsError('')
+    return api.get('/dashboard/stats').then(r => {
       setStats(r.data)
       setHostelForm({
         address: r.data.hostel_address || '', image_url: r.data.hostel_image || '',
         upi_id: r.data.upi_id || '', payment_due_day: r.data.payment_due_day || 5,
       })
-    }).catch(() => {})
+    }).catch(error => setStatsError(apiErrorMessage(error, 'Could not load property statistics')))
+  }
+
+  const loadNotices = () => {
+    setNoticesError('')
+    return api.get('/notices/').then(r => setNotices(r.data))
+      .catch(error => setNoticesError(apiErrorMessage(error, 'Could not load notices')))
+  }
 
   useEffect(() => {
     loadStats()
-    api.get('/notices/').then(r => setNotices(r.data)).catch(() => {})
+    loadNotices()
   }, [])
 
   const postNotice = async e => {
     e.preventDefault()
     try {
       const { data } = await api.post('/notices/', noticeForm)
-      setNotices([data, ...notices])
+      setNotices(previous => [data, ...previous])
       setNoticeForm({ title: '', content: '' })
       setShowNotice(false)
-      toast.success('Notice posted 📢')
-      toast('SMS sent to tenants 📱', { icon: '📱' })
+      toast.success('Notice posted')
     } catch { toast.error('Failed to post notice') }
   }
 
   const deleteNotice = async id => {
-    try { await api.delete(`/notices/${id}`); setNotices(notices.filter(n => n.notice_id !== id)) }
+    try { await api.delete(`/notices/${id}`); setNotices(previous => previous.filter(n => n.notice_id !== id)) }
     catch { toast.error('Failed to delete') }
   }
 
@@ -74,10 +84,10 @@ export default function Dashboard() {
   return (
     <div className="page-shell">
 
+      <PendingVerifications compact onChange={() => loadStats?.()}/>
+
       {/* ─── HOSTEL BANNER ─── */}
-      <div className="relative overflow-hidden rounded-[26px] bg-slate-950 shadow-[0_24px_55px_-30px_rgba(15,23,42,0.75)]">
-        <div className="pointer-events-none absolute -right-10 -top-24 h-64 w-64 rounded-full bg-violet-500/35 blur-3xl"/>
-        <div className="pointer-events-none absolute bottom-0 left-1/3 h-32 w-64 rounded-full bg-cyan-500/15 blur-3xl"/>
+      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#202441] to-[#34347b]">
         <div className="relative flex flex-col gap-4 px-5 py-6 sm:flex-row sm:items-center sm:px-7 sm:py-7">
           {hostelImg
             ? <img src={hostelImg} alt="Hostel" className="h-16 w-16 flex-shrink-0 rounded-2xl object-cover ring-2 ring-white/20"/>
@@ -86,19 +96,21 @@ export default function Dashboard() {
               </div>
           }
           <div className="flex-1 min-w-0">
-            <div className="mb-1.5 flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]"/><p className="text-[10px] font-extrabold uppercase tracking-[0.15em] text-emerald-300">Property command center</p></div>
-            <h1 className="truncate text-2xl font-black tracking-[-0.04em] text-white">{stats?.hostel_name || 'Your Property'}</h1>
+            <h1 className="break-words text-2xl font-bold tracking-tight text-white sm:text-3xl">{stats?.hostel_name || 'Property overview'}</h1>
             {stats?.hostel_address
-              ? <p className="mt-1.5 flex items-center gap-1.5 truncate text-sm text-slate-400"><MapPin size={13}/>{stats.hostel_address}</p>
-              : <p className="mt-1.5 text-xs text-slate-500">Add your property address from Edit Info</p>
+              ? <p className="mt-1.5 flex items-center gap-1.5 text-sm text-indigo-100"><MapPin size={15} className="shrink-0"/>{stats.hostel_address}</p>
+              : null
             }
           </div>
-          <button onClick={() => setShowEditHostel(true)}
-            className="flex min-h-11 w-full flex-shrink-0 items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/10 px-4 text-xs font-bold text-white backdrop-blur transition-colors hover:bg-white/15 sm:w-auto">
+          <button onClick={() => setShowEditHostel(true)} disabled={!stats}
+            className="flex min-h-11 w-full flex-shrink-0 items-center justify-center gap-2 rounded-xl border border-white/20 bg-white/10 px-4 text-sm font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-50 sm:w-auto">
             <Pencil size={14}/> Edit property
           </button>
         </div>
       </div>
+      {statsError && <div className="card flex flex-wrap items-center justify-between gap-2 p-4">
+        <p role="alert" className="text-rose-700">{statsError}</p><button onClick={loadStats} className="btn-ghost">Try again</button>
+      </div>}
 
       {/* ─── KPIs ─── */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -112,10 +124,10 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="card p-5">
           <p className="section-eyebrow flex items-center gap-1.5"><DoorOpen size={12}/> Vacant Rooms</p>
-          {!stats?.vacant_rooms?.length ? (
+          {!stats ? <p className="text-sm text-slate-600">{statsError ? 'Room availability unavailable' : 'Loading room availability…'}</p>
+          : !stats.vacant_rooms?.length ? (
             <div className="text-center py-6">
-              <p className="text-2xl">🎉</p>
-              <p className="text-sm text-slate-400 mt-1">All rooms are fully occupied</p>
+              <p className="text-sm text-slate-600">{stats.total_rooms ? 'All rooms are fully occupied.' : 'No rooms have been added yet.'}</p>
             </div>
           ) : (
             <div className="space-y-2">
@@ -168,16 +180,17 @@ export default function Dashboard() {
             <div className="p-1.5 bg-amber-100 rounded-lg"><Bell size={14} className="text-amber-600"/></div>
             <div>
               <p className="font-bold text-slate-900 text-sm">Notice Board</p>
-              <p className="text-xs text-slate-400">SMS sent to all tenants on each post</p>
             </div>
           </div>
           <button onClick={() => setShowNotice(true)} className="btn-primary btn-sm w-full sm:w-auto"><Plus size={13}/> Post Notice</button>
         </div>
 
-        {notices.length === 0 ? (
+        {noticesError ? <div className="p-4">
+          <p role="alert" className="text-rose-700">{noticesError}</p><button className="btn-ghost" onClick={loadNotices}>Retry notices</button>
+        </div> : notices.length === 0 ? (
           <div className="text-center py-10 text-slate-300">
             <Bell size={32} strokeWidth={1} className="mx-auto mb-2"/>
-            <p className="text-sm">No notices yet. Post one to notify all tenants.</p>
+            <p className="text-sm text-slate-600">No notices yet.</p>
           </div>
         ) : (
           <div className="divide-y divide-slate-50">
@@ -191,7 +204,7 @@ export default function Dashboard() {
                   <p className="text-slate-500 text-xs mt-0.5 line-clamp-2">{n.content}</p>
                   <p className="text-slate-300 text-xs mt-1">{new Date(n.created_at).toLocaleString('en-IN')}</p>
                 </div>
-                <button onClick={() => deleteNotice(n.notice_id)}
+                <button onClick={() => deleteNotice(n.notice_id)} aria-label="Delete notice"
                   className="btn-icon opacity-100 sm:opacity-0 sm:group-hover:opacity-100 text-rose-400 hover:text-rose-600">
                   <X size={14}/>
                 </button>
@@ -222,8 +235,7 @@ export default function Dashboard() {
                   value={noticeForm.content}
                   onChange={e => setNoticeForm({...noticeForm, content: e.target.value})}/>
               </div>
-              <p className="text-xs text-slate-400 flex items-center gap-1"><Bell size={11}/> This will SMS all active tenants.</p>
-              <button type="submit" className="btn-primary w-full justify-center py-2.5">Post & Send SMS</button>
+              <button type="submit" className="btn-primary w-full justify-center py-2.5">Post notice</button>
             </form>
           </div>
         </div>

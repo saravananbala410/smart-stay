@@ -13,9 +13,13 @@ import Payments from './pages/Payments'
 import Reports from './pages/Reports'
 import TenantPay from './pages/TenantPay'
 import FeedbackWidget from './components/FeedbackWidget'
+import TenantPortal from './pages/TenantPortal'
+import Plans from './pages/Plans'
+import PlatformAdmin from './pages/PlatformAdmin'
+import { FeatureGate, PlanProvider } from './plan'
 
 const PrivateRoute = ({ children }) => {
-  return localStorage.getItem('token') ? children : <Navigate to="/login" />
+  return localStorage.getItem('token') ? <PlanProvider>{children}</PlanProvider> : <Navigate to="/login" />
 }
 
 export default function App() {
@@ -39,14 +43,18 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPassword />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/pay/:token"      element={<TenantPay />} />
+        <Route path="/t/:token"        element={<TenantPortal />} />
         <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
           <Route index                        element={<Dashboard />} />
           <Route path="rooms"                 element={<Rooms />} />
           <Route path="tenants"               element={<Tenants />} />
           <Route path="tenants/:id"           element={<TenantProfile />} />
-          <Route path="payments"              element={<Payments />} />
-          <Route path="reports"               element={<Reports />} />
+          <Route path="payments"              element={<FeatureGate feature="payments"><Payments /></FeatureGate>} />
+          <Route path="reports"               element={<FeatureGate feature="reports"><Reports /></FeatureGate>} />
+          <Route path="plans"                 element={<Plans />} />
+          <Route path="platform-admin"        element={<PlatformAdmin />} />
         </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   )

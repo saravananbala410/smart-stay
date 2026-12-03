@@ -14,6 +14,9 @@ from sqlalchemy.exc import IntegrityError
 
 from app import models, schemas
 from app.auth import get_current_hostel
+from app.plans import FEATURE_PAYMENTS, FEATURE_REMINDERS, FEATURE_REPORTS, FEATURE_NOTICES, require_feature
+
+plan_hostel = require_feature(FEATURE_PAYMENTS)
 from app.billing import (
     charge_breakdown, money, month_bounds, payment_snapshot, payment_snapshots,
     signed_balance_before, tenant_account_totals, tenant_is_billable,
@@ -108,6 +111,7 @@ def _serialize_payment(db: Session, payment: models.Payment, snapshot: Optional[
 def _record_received(
     db: Session, hostel_id: int, tenant: models.Tenant, month_year: str,
     amount: float, reference: Optional[str], note: Optional[str], source: str,
+    paid_at: Optional[datetime] = None,
 ) -> tuple[models.Payment, models.PaymentTransaction]:
     amount = money(amount)
     if amount <= 0:
@@ -123,12 +127,13 @@ def _record_received(
 
     ledger = _ensure_ledger(db, hostel_id, tenant, month_year)
     ledger.amount_paid = money(ledger.amount_paid + amount)
-    ledger.payment_date = datetime.utcnow()
+    paid_at = paid_at or datetime.utcnow()
+    ledger.payment_date = paid_at
     ledger.transaction_id = reference or ledger.transaction_id
     transaction = models.PaymentTransaction(
         tenant_id=tenant.tenant_id, hostel_id=hostel_id, payment_id=ledger.payment_id,
         amount=amount, month_year=month_year, transaction_id=reference, note=note,
-        status="RECEIVED", source=source, paid_at=datetime.utcnow(),
+        status="RECEIVED", source=source, paid_at=paid_at,
     )
     db.add(transaction)
     db.flush()
@@ -164,6 +169,8 @@ def _request_payload(request: models.PaymentRequest) -> dict:
         "month_year": request.month_year, "amount": money(request.requested_amount),
         "due_date": due_date,
         "status": request.status, "payer_reference": request.payer_reference,
+        "paid_on": request.paid_on, "submitted_at": request.submitted_at,
+        "verified_at": request.verified_at,
         "failure_reason": request.failure_reason, "upi_configured": bool(params["pa"]),
         "upi_url": upi_url if params["pa"] else None,
         "qr_image_url": f"/api/payments/payment-request/{request.public_token}/qr" if params["pa"] else None,
@@ -204,7 +211,7 @@ def _create_or_reuse_request(
 @router.post("/", status_code=201)
 def record_payment(
     payload: schemas.PaymentCreate, db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel),
+    current_hostel: models.Hostel = Depends(plan_hostel),
 ):
     tenant = _tenant(db, current_hostel.hostel_id, payload.tenant_id)
     ledger, transaction = _record_received(
@@ -225,7 +232,7 @@ def record_payment(
 @router.get("/")
 def list_payments(
     month_year: Optional[str] = None, db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel),
+    current_hostel: models.Hostel = Depends(plan_hostel),
 ):
     query = db.query(models.Payment).filter(models.Payment.hostel_id == current_hostel.hostel_id)
     if month_year:
@@ -240,7 +247,7 @@ def list_payments(
 def list_transactions(
     tenant_id: Optional[int] = None, month_year: Optional[str] = None,
     limit: int = Query(200, ge=1, le=500), db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel),
+    current_hostel: models.Hostel = Depends(plan_hostel),
 ):
     query = db.query(models.PaymentTransaction).filter(
         models.PaymentTransaction.hostel_id == current_hostel.hostel_id
@@ -263,7 +270,7 @@ def list_transactions(
 @router.get("/ledger/{tenant_id}")
 def get_tenant_ledger(
     tenant_id: int, db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel),
+    current_hostel: models.Hostel = Depends(plan_hostel),
 ):
     tenant = _tenant(db, current_hostel.hostel_id, tenant_id)
     rows = db.query(models.Payment).filter(
@@ -282,7 +289,7 @@ def get_tenant_ledger(
 @router.post("/generate-monthly")
 def generate_monthly_bills(
     month_year: str, db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel),
+    current_hostel: models.Hostel = Depends(plan_hostel),
 ):
     month_bounds(month_year)
     tenants = db.query(models.Tenant).filter(models.Tenant.hostel_id == current_hostel.hostel_id).all()
@@ -310,7 +317,7 @@ def generate_monthly_bills(
 @router.post("/payment-requests", status_code=201)
 def create_payment_request(
     payload: schemas.PaymentRequestCreate, db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel),
+    current_hostel: models.Hostel = Depends(plan_hostel),
 ):
     tenant = _tenant(db, current_hostel.hostel_id, payload.tenant_id)
     request = _create_or_reuse_request(db, current_hostel.hostel_id, tenant, payload.month_year, payload.amount)
@@ -327,7 +334,7 @@ def create_payment_request(
 def list_payment_requests(
     month_year: Optional[str] = None, status: Optional[str] = None,
     limit: int = Query(200, ge=1, le=500), db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel),
+    current_hostel: models.Hostel = Depends(plan_hostel),
 ):
     query = db.query(models.PaymentRequest).filter(models.PaymentRequest.hostel_id == current_hostel.hostel_id)
     if month_year:
@@ -374,7 +381,19 @@ def submit_payment_reference(
     if request.status == "VERIFIED": return _request_payload(request)
     if request.status == "FAILED":
         raise HTTPException(status_code=409, detail="This payment request was marked failed")
-    request.payer_reference = payload.payer_reference.strip()
+    reference = payload.payer_reference.strip()
+    already_used = db.query(models.PaymentTransaction.txn_id).filter(
+        models.PaymentTransaction.hostel_id == request.hostel_id,
+        models.PaymentTransaction.transaction_id == reference,
+        models.PaymentTransaction.status == "RECEIVED",
+    ).first()
+    if already_used:
+        raise HTTPException(status_code=409, detail="This UPI reference is already recorded. Check the number and try again.")
+    if payload.paid_on and payload.paid_on > date.today():
+        raise HTTPException(status_code=422, detail="Payment date cannot be in the future")
+    request.payer_reference = reference
+    request.paid_on = payload.paid_on or date.today()
+    request.submitted_at = datetime.utcnow()
     request.status = "SUBMITTED"
     request.failure_reason = None
     db.commit()
@@ -385,7 +404,7 @@ def submit_payment_reference(
 @router.patch("/payment-requests/{request_id}/review")
 def review_payment_request(
     request_id: int, payload: schemas.PaymentRequestReview,
-    db: Session = Depends(get_db), current_hostel: models.Hostel = Depends(get_current_hostel),
+    db: Session = Depends(get_db), current_hostel: models.Hostel = Depends(plan_hostel),
 ):
     request = db.query(models.PaymentRequest).filter(
         models.PaymentRequest.request_id == request_id,
@@ -406,7 +425,8 @@ def review_payment_request(
         tenant = _tenant(db, current_hostel.hostel_id, request.tenant_id)
         _record_received(
             db, current_hostel.hostel_id, tenant, request.month_year, request.requested_amount,
-            request.payer_reference, f"Verified payment request #{request.request_id}", "UPI_REQUEST",
+            request.payer_reference, f"UPI paid by tenant, verified by admin (request #{request.request_id})", "UPI_REQUEST",
+            paid_at=datetime.combine(request.paid_on, datetime.utcnow().time()) if request.paid_on else None,
         )
         request.status = "VERIFIED"
         request.verified_at = datetime.utcnow()
@@ -416,10 +436,70 @@ def review_payment_request(
     return _request_payload(request)
 
 
+@router.get("/pending-verifications")
+def pending_verifications(
+    db: Session = Depends(get_db), current_hostel: models.Hostel = Depends(plan_hostel),
+):
+    """Every tenant payment waiting for the admin, across all months (newest first)."""
+    rows = db.query(models.PaymentRequest).filter(
+        models.PaymentRequest.hostel_id == current_hostel.hostel_id,
+        models.PaymentRequest.status == "SUBMITTED",
+    ).order_by(models.PaymentRequest.submitted_at.desc(), models.PaymentRequest.request_id.desc()).all()
+    return [_request_payload(row) for row in rows]
+
+
+def _tenant_pay_token(db: Session, tenant: models.Tenant) -> str:
+    if not tenant.pay_token:
+        tenant.pay_token = secrets.token_urlsafe(24)
+        db.flush()
+    return tenant.pay_token
+
+
+@router.get("/tenant-link/{tenant_id}")
+def tenant_permanent_link(
+    tenant_id: int, db: Session = Depends(get_db),
+    current_hostel: models.Hostel = Depends(plan_hostel),
+):
+    """A link the tenant can bookmark: it always opens their current bill."""
+    tenant = _tenant(db, current_hostel.hostel_id, tenant_id)
+    token = _tenant_pay_token(db, tenant)
+    db.commit()
+    url = f"{_public_origin()}/t/{token}"
+    message = f"Hi {tenant.name}, pay your {current_hostel.name} rent anytime here: {url}"
+    phone = "".join(ch for ch in tenant.phone if ch.isdigit())
+    if len(phone) == 10: phone = "91" + phone
+    return {"url": url, "whatsapp_url": f"https://wa.me/{phone}?text={quote(message)}"}
+
+
+@router.get("/tenant-portal/{pay_token}")
+def tenant_portal(pay_token: str, db: Session = Depends(get_db)):
+    """Public: resolve a tenant's permanent link to the payment request for what they owe now."""
+    tenant = db.query(models.Tenant).filter(models.Tenant.pay_token == pay_token).first()
+    if not tenant or tenant.status != models.TenantStatus.active:
+        raise HTTPException(status_code=404, detail="This payment link is no longer active. Contact your hostel admin.")
+    from app.plans import has_feature
+    if not has_feature(tenant.hostel, FEATURE_PAYMENTS):
+        raise HTTPException(status_code=402, detail="Online rent payment is not enabled for this hostel. Contact your hostel admin.")
+    month_year = date.today().strftime("%Y-%m")
+    open_request = db.query(models.PaymentRequest).filter(
+        models.PaymentRequest.tenant_id == tenant.tenant_id,
+        models.PaymentRequest.status == "SUBMITTED",
+    ).order_by(models.PaymentRequest.request_id.desc()).first()
+    if open_request:
+        return {"public_token": open_request.public_token, "fully_paid": False}
+    ledger = _ensure_ledger(db, tenant.hostel_id, tenant, month_year)
+    if payment_snapshot(db, ledger)["balance"] <= 0:
+        db.commit()
+        return {"public_token": None, "fully_paid": True, "tenant_name": tenant.name, "month_year": month_year}
+    request = _create_or_reuse_request(db, tenant.hostel_id, tenant, month_year)
+    db.commit()
+    return {"public_token": request.public_token, "fully_paid": False}
+
+
 @router.post("/reminders/{month_year}")
 def prepare_monthly_reminders(
     month_year: str, db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel),
+    current_hostel: models.Hostel = Depends(require_feature(FEATURE_REMINDERS)),
 ):
     month_bounds(month_year)
     ledgers = db.query(models.Payment).filter(

@@ -11,6 +11,9 @@ import os, logging
 from app.database import get_db
 from app import models, schemas
 from app.auth import get_current_hostel
+from app.plans import FEATURE_PAYMENTS, FEATURE_REMINDERS, FEATURE_REPORTS, FEATURE_NOTICES, require_feature
+
+plan_hostel = require_feature(FEATURE_NOTICES)
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -36,9 +39,8 @@ def send_sms_to_tenants(tenants, notice_title: str, notice_content: str):
             from twilio.rest import Client
             client = Client(sid, token)
             for tenant in tenants:
-                phone = tenant.phone.strip()
-                if not phone.startswith("+"):
-                    phone = "+91" + phone  # India default
+                digits = "".join(char for char in tenant.phone if char in "0123456789")
+                phone = f"+91{digits}" if len(digits) == 10 else f"+{digits}"
                 client.messages.create(body=message, from_=from_, to=phone)
         except Exception as e:
             logger.warning("Notice SMS send failed: %s", type(e).__name__)
@@ -49,7 +51,7 @@ def send_sms_to_tenants(tenants, notice_title: str, notice_content: str):
 @router.get("/", response_model=List[schemas.NoticeResponse])
 def list_notices(
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     return db.query(models.Notice).filter(
         models.Notice.hostel_id == current_hostel.hostel_id
@@ -61,7 +63,7 @@ def create_notice(
     payload: schemas.NoticeCreate,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     notice = models.Notice(
         hostel_id = current_hostel.hostel_id,
@@ -86,7 +88,7 @@ def create_notice(
 def delete_notice(
     notice_id: int,
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     notice = db.query(models.Notice).filter(
         models.Notice.notice_id == notice_id,

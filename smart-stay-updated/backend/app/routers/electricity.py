@@ -12,6 +12,9 @@ from pydantic import BaseModel, Field
 from app.database import get_db
 from app import models
 from app.auth import get_current_hostel
+from app.plans import FEATURE_PAYMENTS, FEATURE_REMINDERS, FEATURE_REPORTS, FEATURE_NOTICES, require_feature
+
+plan_hostel = require_feature(FEATURE_PAYMENTS)
 from app.billing import charge_breakdown, money, month_bounds, tenant_is_billable
 
 router = APIRouter()
@@ -36,7 +39,7 @@ class AddChargeCreate(BaseModel):
 def add_electricity_bill(
     payload: ElecBillCreate,
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     """FIX #7: Set monthly electricity bill for a room, auto-split across active tenants."""
     hid = current_hostel.hostel_id
@@ -102,7 +105,7 @@ def add_electricity_bill(
 def list_electricity_bills(
     month_year: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     query = db.query(models.ElectricityBill).filter(
         models.ElectricityBill.hostel_id == current_hostel.hostel_id
@@ -135,7 +138,7 @@ def list_electricity_bills(
 def add_additional_charge(
     payload: AddChargeCreate,
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     """
     FIX #8: Custom expense head.
@@ -212,7 +215,7 @@ def add_additional_charge(
 def list_additional_charges(
     month_year: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     query = db.query(models.AdditionalCharge).filter(
         models.AdditionalCharge.hostel_id == current_hostel.hostel_id

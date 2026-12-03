@@ -2,7 +2,8 @@
 schemas.py - Pydantic models for request validation & response shaping
 """
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+from typing import Annotated
 from typing import Optional, List
 from datetime import date, datetime
 from enum import Enum
@@ -17,12 +18,21 @@ class TenantStatus(str, Enum):
     active  = "Active"
     vacated = "Vacated"
 
+
+def validate_password_bytes(password: str) -> str:
+    if len(password.encode("utf-8")) > 72:
+        raise ValueError("Password must be at most 72 bytes")
+    return password
+
+
+NewPassword = Annotated[str, Field(min_length=8), AfterValidator(validate_password_bytes)]
+
 # ─── AUTH ──────────────────────────────────────────────
 class HostelRegister(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     owner_name: str = Field(min_length=2, max_length=100)
     email: EmailStr
-    password: str = Field(min_length=8, max_length=128)
+    password: NewPassword
 
 class HostelLogin(BaseModel):
     email: EmailStr
@@ -39,7 +49,7 @@ class ForgotPasswordRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     token: str
-    new_password: str = Field(min_length=8, max_length=128)
+    new_password: NewPassword
 
 # ─── ROOMS ─────────────────────────────────────────────
 class RoomCreate(BaseModel):
@@ -83,8 +93,12 @@ class TenantCreate(BaseModel):
 
 class TenantUpdate(BaseModel):
     status: Optional[TenantStatus] = None
-    room_id: Optional[int] = None
+    room_id: Optional[int] = Field(default=None, gt=0)
+    name: Optional[str] = None
     phone: Optional[str] = None
+    aadhaar_number: Optional[str] = None
+    emergency_contact: Optional[str] = None
+    joining_date: Optional[date] = None
 
 class TenantResponse(BaseModel):
     tenant_id: int
@@ -118,6 +132,7 @@ class PaymentRequestCreate(BaseModel):
 
 class PaymentRequestSubmit(BaseModel):
     payer_reference: str = Field(min_length=4, max_length=100)
+    paid_on: Optional[date] = None
 
 
 class PaymentRequestReview(BaseModel):

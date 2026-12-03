@@ -1,7 +1,11 @@
+import { openInvoice as launchInvoice } from '../api/invoices'
+import { apiErrorMessage } from '../api/errors'
+import { localDate } from '../dates'
 import { Fragment, useEffect, useState } from 'react'
 import { Plus, X, Zap, Droplets, Receipt, FileText, ChevronDown, ChevronUp, AlertCircle, CheckCircle2, Clock, QrCode, Send, ShieldCheck, Download, Copy, ExternalLink, CircleX } from 'lucide-react'
-import api, { API_ORIGIN, apiAssetUrl } from '../api/axios'
+import api, { apiAssetUrl } from '../api/axios'
 import toast from 'react-hot-toast'
+import PendingVerifications from '../components/PendingVerifications'
 
 function Modal({ title, onClose, children }) {
   return (
@@ -58,7 +62,7 @@ export default function Payments() {
   const [elecBills,    setElecBills]    = useState([])
   const [addCharges,   setAddCharges]   = useState([])
   const [requests,     setRequests]     = useState([])
-  const [month,        setMonth]        = useState(new Date().toISOString().slice(0, 7))
+  const [month,        setMonth]        = useState(localDate().slice(0, 7))
   const [tab,          setTab]          = useState('ledger')   // 'ledger' | 'txlog' | 'charges'
   const [showAdd,      setShowAdd]      = useState(false)
   const [showElec,     setShowElec]     = useState(false)
@@ -131,19 +135,11 @@ export default function Payments() {
     } catch (err) { toast.error(err.response?.data?.detail || 'Failed') }
   }
 
-  const openInvoice = async (p) => {
-    try {
-      const { data } = await api.get(`/invoice/token/${p.tenant_id}?month_year=${p.month_year}`)
-      window.open(`${API_ORIGIN}/api/invoice/view/${data.hostel_id}/${p.tenant_id}/${p.month_year}?token=${data.token}&expires=${data.expires}`, '_blank', 'noopener,noreferrer')
-    } catch { toast.error('Could not open invoice') }
-  }
+  const openInvoice = p => launchInvoice(p.tenant_id, p.month_year)
+    .catch(error => toast.error(apiErrorMessage(error, 'Could not open invoice')))
 
-  const downloadReceipt = async p => {
-    try {
-      const { data } = await api.get(`/invoice/token/${p.tenant_id}?month_year=${p.month_year}`)
-      window.open(`${API_ORIGIN}/api/invoice/download/${data.hostel_id}/${p.tenant_id}/${p.month_year}?token=${data.token}&expires=${data.expires}`, '_blank', 'noopener,noreferrer')
-    } catch { toast.error('Could not download receipt') }
-  }
+  const downloadReceipt = p => launchInvoice(p.tenant_id, p.month_year, true)
+    .catch(error => toast.error(apiErrorMessage(error, 'Could not download receipt')))
 
   const createQr = async p => {
     try {
@@ -170,8 +166,12 @@ export default function Payments() {
   }
 
   const copyText = async text => {
-    await navigator.clipboard.writeText(text)
-    toast.success('Copied')
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success('Copied')
+    } catch {
+      window.prompt('Copy this payment link', text)
+    }
   }
 
   const TABS = [
@@ -201,6 +201,8 @@ export default function Payments() {
           <button onClick={openPayModal}   className="btn-primary btn-sm w-full sm:w-auto"><Plus size={13}/> Record Payment</button>
         </div>
       </div>
+
+      <PendingVerifications onChange={load}/>
 
       {/* Summary cards */}
       <SummaryBar payments={payments} />
@@ -384,7 +386,8 @@ export default function Payments() {
                   <th className="text-right">Amount</th>
                   <th>Month</th>
                   <th>Date & Time</th>
-                  <th>Reference / Note</th>
+                  <th>Transaction ID</th>
+                  <th>How</th>
                 </tr>
               </thead>
               <tbody>
@@ -401,7 +404,8 @@ export default function Payments() {
                         ? new Date(t.paid_at).toLocaleString('en-IN', { day:'2-digit', month:'short', year:'numeric', hour:'2-digit', minute:'2-digit' })
                         : '—'}
                     </td>
-                    <td className="text-slate-400 text-xs">{t.transaction_id || t.note || <span className="text-slate-200">—</span>}</td>
+                    <td className="font-mono text-xs font-semibold text-slate-700">{t.transaction_id || <span className="text-slate-300">—</span>}</td>
+                    <td><span className={`badge ${t.source === 'UPI_REQUEST' ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>{t.source === 'UPI_REQUEST' ? 'Tenant UPI' : 'Recorded by admin'}</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -500,7 +504,7 @@ export default function Payments() {
                       <span className={`badge ${request.status === 'VERIFIED' ? 'bg-emerald-50 text-emerald-700' : request.status === 'FAILED' ? 'bg-rose-50 text-rose-700' : request.status === 'SUBMITTED' ? 'bg-amber-50 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>{request.status}</span>
                     </div>
                     <p className="mt-1 text-xs text-slate-500">{request.tenant_phone} · Room {request.room_number || '—'} · ₹{fmt(request.amount)}</p>
-                    {request.payer_reference && <p className="mt-1 text-xs font-semibold text-slate-700">UPI ref: {request.payer_reference}</p>}
+                    {request.payer_reference && <p className="mt-1 text-xs font-semibold text-slate-700">Transaction ID: <span className="font-mono">{request.payer_reference}</span>{request.paid_on ? ` · paid ${new Date(`${request.paid_on}T00:00:00`).toLocaleDateString('en-IN')}` : ''}</p>}
                     {request.failure_reason && <p className="mt-1 text-xs text-rose-600">{request.failure_reason}</p>}
                   </div>
                   <div className="flex flex-wrap gap-2">

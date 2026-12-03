@@ -13,6 +13,9 @@ import hmac, hashlib, os, time
 from app.database import get_db
 from app import models
 from app.auth import get_current_hostel
+from app.plans import FEATURE_PAYMENTS, FEATURE_REMINDERS, FEATURE_REPORTS, FEATURE_NOTICES, require_feature
+
+plan_hostel = require_feature(FEATURE_PAYMENTS)
 from app.billing import allocated_share, month_bounds, payment_snapshot, tenant_is_billable
 
 router = APIRouter()
@@ -36,7 +39,7 @@ def get_invoice_token(
     tenant_id: int,
     month_year: str = Query(...),
     db: Session = Depends(get_db),
-    current_hostel: models.Hostel = Depends(get_current_hostel)
+    current_hostel: models.Hostel = Depends(plan_hostel)
 ):
     """Return a short-lived token the frontend can append to the invoice URL."""
     tenant = db.query(models.Tenant).filter(

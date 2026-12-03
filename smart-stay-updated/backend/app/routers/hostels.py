@@ -2,15 +2,18 @@
 routers/hostels.py - Auth endpoints: Register, Login, Forgot/Reset Password
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from datetime import datetime, timedelta
+import os
 import secrets
 
 from app.database import get_db
 from app import models, schemas
 from app.auth import hash_password, verify_password, create_access_token, get_current_hostel
+from app.routers.subscription import is_platform_admin
+from app.plans import TRIAL_DAYS, TRIAL_PLAN, effective_plan
 from app.utils.email import email_is_configured, send_reset_email
 
 router = APIRouter()
@@ -30,7 +33,9 @@ def register(payload: schemas.HostelRegister, db: Session = Depends(get_db)):
         name          = payload.name.strip(),
         owner_name    = payload.owner_name.strip(),
         email         = email,
-        password_hash = hash_password(payload.password)
+        password_hash = hash_password(payload.password),
+        subscription_plan = TRIAL_PLAN,
+        plan_expires_at   = datetime.utcnow() + timedelta(days=TRIAL_DAYS),
     )
     try:
         db.add(hostel)
@@ -74,6 +79,7 @@ def login(payload: schemas.HostelLogin, db: Session = Depends(get_db)):
 @router.post("/forgot-password")
 def forgot_password(
     payload: schemas.ForgotPasswordRequest,
+    request: Request,
     db: Session = Depends(get_db)
 ):
     if not email_is_configured():
@@ -94,7 +100,12 @@ def forgot_password(
     hostel.reset_token_expiry = datetime.utcnow() + timedelta(hours=1)
     db.commit()
 
-    if not send_reset_email(hostel.email, reset_token):
+    # Never trust a client-supplied Origin blindly: a forged one would mail the
+    # real token to an attacker's domain. Accept it only from the CORS allow-list.
+    allowed = {o.strip().rstrip("/") for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()}
+    claimed = (request.headers.get("origin") or "").rstrip("/")
+    origin = claimed if claimed in allowed else None
+    if not send_reset_email(hostel.email, reset_token, origin):
         hostel.reset_token = None
         hostel.reset_token_expiry = None
         db.commit()
@@ -135,6 +146,8 @@ def get_me(current_hostel: models.Hostel = Depends(get_current_hostel)):
         "name"       : current_hostel.name,
         "owner_name" : current_hostel.owner_name,
         "email"      : current_hostel.email,
-        "subscription_plan": current_hostel.subscription_plan,
+        "subscription_plan": effective_plan(current_hostel),
+        "plan_expires_at": current_hostel.plan_expires_at,
+        "is_platform_admin": is_platform_admin(current_hostel),
         "created_at" : current_hostel.created_at
     }

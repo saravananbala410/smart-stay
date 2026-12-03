@@ -1,3 +1,4 @@
+import { localDate } from '../dates'
 import { useEffect, useState } from 'react'
 import { Download, Zap, Droplets, TrendingUp, TrendingDown, Users, Printer } from 'lucide-react'
 import api from '../api/axios'
@@ -5,7 +6,7 @@ import api from '../api/axios'
 function fmt(n) { return Number(n).toLocaleString('en-IN') }
 
 export default function Reports() {
-  const [month,      setMonth]      = useState(new Date().toISOString().slice(0, 7))
+  const [month,      setMonth]      = useState(localDate().slice(0, 7))
   const [payments,   setPayments]   = useState([])
   const [elecBills,  setElecBills]  = useState([])
   const [addCharges, setAddCharges] = useState([])

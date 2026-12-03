@@ -4,7 +4,7 @@ Multi-tenant: Every table has hostel_id for data isolation
 v3.0 - Added PaymentTransaction for individual transaction logs
 """
 
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Date, Enum, ForeignKey, Text, Index, UniqueConstraint
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Date, Enum, ForeignKey, Text, Index, LargeBinary, UniqueConstraint
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from app.database import Base
@@ -28,6 +28,7 @@ class Hostel(Base):
     email             = Column(String(150), unique=True, nullable=False, index=True)
     password_hash     = Column(String(255), nullable=False)
     subscription_plan = Column(String(50), default="free")
+    plan_expires_at   = Column(DateTime, nullable=True)
     address           = Column(String(500), nullable=True)
     image_url         = Column(String(500), nullable=True)
     upi_id            = Column(String(150), nullable=True)
@@ -70,11 +71,19 @@ class Tenant(Base):
     joining_date      = Column(Date, nullable=False)
     vacated_date      = Column(Date, nullable=True)
     status            = Column(Enum(TenantStatus), default=TenantStatus.active)
+    pay_token         = Column(String(80), unique=True, nullable=True, index=True)
     created_at        = Column(DateTime, server_default=func.now())
     hostel       = relationship("Hostel", back_populates="tenants")
     room         = relationship("Room", back_populates="tenants")
     payments     = relationship("Payment", back_populates="tenant", cascade="all, delete")
     transactions = relationship("PaymentTransaction", back_populates="tenant", cascade="all, delete")
+
+
+class TenantAttachment(Base):
+    __tablename__ = "tenant_attachments"
+    key = Column(String(80), primary_key=True)
+    content = Column(LargeBinary, nullable=False)
+
 
 class RentConfiguration(Base):
     __tablename__ = "rent_configurations"
@@ -143,6 +152,8 @@ class PaymentRequest(Base):
     requested_amount= Column(Float, nullable=False)
     status          = Column(String(20), default="PENDING", nullable=False)
     payer_reference = Column(String(100), nullable=True)
+    paid_on         = Column(Date, nullable=True)
+    submitted_at    = Column(DateTime, nullable=True)
     failure_reason  = Column(String(255), nullable=True)
     created_at      = Column(DateTime, server_default=func.now())
     updated_at      = Column(DateTime, server_default=func.now(), onupdate=func.now())
@@ -193,3 +204,19 @@ class AdditionalCharge(Base):
     per_tenant    = Column(Float, nullable=False)
     created_at    = Column(DateTime, server_default=func.now())
     hostel = relationship("Hostel", back_populates="additional_charges")
+
+
+class SubscriptionPayment(Base):
+    """A hostel paying the platform for a plan. Activated only after platform-admin review."""
+    __tablename__ = "subscription_payments"
+    sub_payment_id = Column(Integer, primary_key=True, index=True)
+    hostel_id      = Column(Integer, ForeignKey("hostels.hostel_id"), nullable=False, index=True)
+    plan           = Column(String(50), nullable=False)
+    months         = Column(Integer, nullable=False)
+    amount         = Column(Float, nullable=False)
+    reference      = Column(String(100), nullable=False)
+    status         = Column(String(20), default="PENDING", nullable=False)  # PENDING | APPROVED | REJECTED
+    reject_reason  = Column(String(255), nullable=True)
+    created_at     = Column(DateTime, server_default=func.now())
+    reviewed_at    = Column(DateTime, nullable=True)
+    hostel         = relationship("Hostel")

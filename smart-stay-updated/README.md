@@ -1,6 +1,6 @@
 # 🏠 Smart-Stay — PG / Hostel Management System
 
-full-stack Web app for Mobile + Computer
+Responsive React web app with a FastAPI backend. The production build can be installed from a mobile browser over HTTPS.
 
 ---
 
@@ -125,33 +125,28 @@ npm run dev
 
 ---
 
-## 📱 Mobile la run aganum
+## Test on your phone
 
-1. Unna computer la backend + frontend run aaganum
-2. Phone and computer **same WiFi** la irukkanum
-3. Computer IP address kandupidi:
-   ```bash
-   # Windows:
-   ipconfig
-   # Mac/Linux:
-   ifconfig
-   ```
-4. Phone browser la: `http://192.168.x.x:5173` (unna computer IP)
+1. Start FastAPI from the backend folder with `uvicorn app.main:app --reload`.
+2. Start Vite from the frontend folder with `npm run dev`. The Vite proxy keeps API calls and local photos on the same browser origin. Leave `VITE_API_URL` unset for this setup.
+3. Connect the computer and phone to the same Wi-Fi and open `http://<computer-LAN-IP>:5173` on the phone.
 
----
+For the installable experience, open the production HTTPS URL and use **Install app** or **Add to Home Screen** from the browser menu. Editing a tenant is under **Tenants → open a profile → Edit details**.
 
-## 🌐 Internet la deploy pannanum (Free)
+## Deploy to Cloudflare Containers
 
-### Backend → Railway.app (Free)
-1. https://railway.app → GitHub account la login
-2. New Project → Deploy from GitHub
-3. Backend folder select pannu
-4. Environment variables add pannu (from .env)
+Deploy from the `smart-stay-updated` directory. `wrangler.toml` connects a Cloudflare Worker to the Docker image, which serves both React and FastAPI on one HTTPS origin. Use the pinned Wrangler version and a Cloudflare account with Workers Paid and Containers enabled. The deployment can run from the command line with Docker available or from Cloudflare Workers Builds using this directory as its root and `npm run deploy` as the deploy command.
 
-### Frontend → Vercel (Free)
-1. https://vercel.com → GitHub login
-2. New Project → frontend folder import
-3. `vite.config.js` la proxy URL → Railway backend URL update pannu
+Configure the Worker before directing traffic to it:
+
+| Worker setting | Value |
+| --- | --- |
+| `DATABASE_URL` secret | Existing PostgreSQL connection string reachable from Cloudflare. Use its externally reachable TLS endpoint, including `sslmode=require` when required. |
+| `SECRET_KEY` secret | Existing signing key for session continuity, or a new random key of at least 32 characters if reissuing sessions. |
+| `FRONTEND_PUBLIC_URL` variable | Final HTTPS origin with no path. Payment links and password reset emails use this address. |
+| Optional secrets and variables | Existing Resend, SMTP, Twilio and UPI settings as needed. |
+
+After deployment, verify `/health`, sign-in, and a tenant profile using the HTTPS origin before switching traffic from the old deployment. New file uploads use PostgreSQL on Cloudflare. Existing Cloudinary URLs continue to work. Files previously stored on the Render filesystem must be exported and migrated if you need them on the new host. Preserve the existing database and signing key when switching hosts.
 
 ---
 
@@ -159,9 +154,9 @@ npm run dev
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/auth/register` | POST | Hostel register |
-| `/api/auth/login` | POST | Login |
-| `/api/auth/forgot-password` | POST | Password reset email |
+| `/auth/register` | POST | Hostel register |
+| `/auth/login` | POST | Login |
+| `/auth/forgot-password` | POST | Password reset email |
 | `/api/dashboard/stats` | GET | Dashboard numbers |
 | `/api/rooms/` | GET/POST | List/Add rooms |
 | `/api/rooms/rent-configuration/{type}` | PATCH | Update rent |

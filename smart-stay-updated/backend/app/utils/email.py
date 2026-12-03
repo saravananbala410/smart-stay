@@ -109,13 +109,23 @@ def _send_with_smtp(to_email: str, text_body: str, html_body: str) -> bool:
         return False
 
 
-def send_reset_email(to_email: str, reset_token: str) -> bool:
+def _frontend_base(request_origin: str | None) -> str:
+    """Prefer the configured public URL; otherwise use the origin the user is browsing from."""
+    configured = (os.getenv("FRONTEND_PUBLIC_URL") or os.getenv("FRONTEND_URL") or "").strip().rstrip("/")
+    if configured and "localhost" not in configured:
+        return configured
+    if request_origin:
+        return request_origin.rstrip("/")
+    return configured or FRONTEND_URL
+
+
+def send_reset_email(to_email: str, reset_token: str, request_origin: str | None = None) -> bool:
     """Send a reset email and report whether the configured provider accepted it."""
     if not email_is_configured():
         logger.error("Password reset email skipped: no email provider is configured")
         return False
 
-    reset_link = f"{FRONTEND_URL}/reset-password?token={reset_token}"
+    reset_link = f"{_frontend_base(request_origin)}/reset-password?token={reset_token}"
     text_body, html_body = _email_content(reset_link)
     if _resend_is_configured():
         return _send_with_resend(to_email, text_body, html_body)

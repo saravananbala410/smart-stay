@@ -1,125 +1,82 @@
 import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
-import {
-  LayoutDashboard, BedDouble, Users, WalletCards, BarChart3,
-  LogOut, Building2, Activity, Sparkles, ShieldCheck,
-} from 'lucide-react'
+import { LayoutDashboard, BedDouble, Users, WalletCards, BarChart3, LogOut, Building2, Crown, Lock } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { hasFeature, usePlan } from '../plan'
+import { clearSession } from '../api/axios'
 
 const NAV = [
-  { to: '/', icon: LayoutDashboard, label: 'Home', desktop: 'Overview', helper: 'Live property pulse' },
-  { to: '/rooms', icon: BedDouble, label: 'Rooms', desktop: 'Rooms & beds', helper: 'Inventory and rent' },
-  { to: '/tenants', icon: Users, label: 'Tenants', desktop: 'Tenants', helper: 'People and records' },
-  { to: '/payments', icon: WalletCards, label: 'Payments', desktop: 'Bills & payments', helper: 'Collections and dues' },
-  { to: '/reports', icon: BarChart3, label: 'Reports', desktop: 'Reports', helper: 'Financial insights' },
+  { to: '/', icon: LayoutDashboard, label: 'Home', title: 'Overview' },
+  { to: '/rooms', icon: BedDouble, label: 'Rooms', title: 'Rooms' },
+  { to: '/tenants', icon: Users, label: 'Tenants', title: 'Tenants' },
+  { to: '/payments', icon: WalletCards, label: 'Payments', title: 'Payments', feature: 'payments' },
+  { to: '/reports', icon: BarChart3, label: 'Reports', title: 'Reports', feature: 'reports' },
+  { to: '/plans', icon: Crown, label: 'Plans', title: 'Plans & billing' },
 ]
 
-const activeFor = (pathname, to) => to === '/' ? pathname === '/' : pathname.startsWith(to)
-
-function BrandMark({ compact = false }) {
+function PlanBadge() {
+  const { plan } = usePlan()
+  if (!plan) return null
+  const days = plan.expires_at ? Math.ceil((new Date(`${plan.expires_at}Z`) - Date.now()) / 86400000) : null
+  const warn = days !== null && days <= 7
   return (
-    <div className="flex items-center gap-3">
-      <div className={`${compact ? 'h-10 w-10 rounded-xl' : 'h-12 w-12 rounded-2xl'} relative grid flex-shrink-0 place-items-center overflow-hidden bg-gradient-to-br from-indigo-400 via-indigo-500 to-violet-600 text-white shadow-lg shadow-indigo-950/30`}>
-        <Building2 size={compact ? 18 : 22} strokeWidth={2.4}/>
-        <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-cyan-300 ring-2 ring-indigo-500"/>
-      </div>
-      <div className="min-w-0">
-        <div className="flex items-center gap-1.5">
-          <p className={`${compact ? 'text-sm' : 'text-base'} font-black tracking-[-0.035em] text-white`}>Smart Stay</p>
-          {!compact && <Sparkles size={12} className="text-cyan-300"/>}
-        </div>
-        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-slate-500">Property OS</p>
-      </div>
+    <Link to="/plans" className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold ring-1 ring-inset ${
+      plan.plan === 'free' ? 'bg-slate-100 text-slate-700 ring-slate-200' : warn ? 'bg-amber-50 text-amber-800 ring-amber-200' : 'bg-indigo-50 text-indigo-700 ring-indigo-200'}`}>
+      {plan.plan_name}{days !== null ? ` · ${days}d left` : ''}
+    </Link>
+  )
+}
+
+function BrandMark() {
+  return (
+    <div className="flex shrink-0 items-center gap-2.5">
+      <span className="grid size-10 place-items-center rounded-xl bg-indigo-600 text-white"><Building2 size={21}/></span>
+      <span className="hidden text-base font-bold tracking-tight min-[360px]:block">Smart Stay</span>
     </div>
   )
 }
 
-function DesktopSidebar() {
+function SignOutButton({ compact = false }) {
   const navigate = useNavigate()
-  const hostelName = localStorage.getItem('hostel_name') || 'My Property'
-  const logout = () => { localStorage.clear(); navigate('/login') }
-
   return (
-    <aside className="relative hidden w-[272px] flex-shrink-0 flex-col overflow-hidden border-r border-white/5 bg-slate-950 text-white md:flex">
-      <div className="pointer-events-none absolute -left-24 -top-24 h-64 w-64 rounded-full bg-indigo-600/20 blur-3xl"/>
-      <div className="pointer-events-none absolute -bottom-32 -right-24 h-72 w-72 rounded-full bg-violet-600/10 blur-3xl"/>
+    <button type="button" aria-label="Sign out" title="Sign out"
+      className={compact ? 'btn-icon shrink-0' : 'btn-ghost w-full justify-start text-slate-300 hover:bg-white/10 hover:text-white'}
+      onClick={() => { clearSession(); navigate('/login', { replace: true }) }}>
+      <LogOut size={19}/>{!compact && 'Sign out'}
+    </button>
+  )
+}
 
-      <div className="relative px-6 pb-5 pt-7"><BrandMark/></div>
-
-      <div className="relative mx-4 mb-6 rounded-2xl border border-white/10 bg-white/[0.055] p-3.5 backdrop-blur">
-        <div className="flex items-center gap-3">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-indigo-500/15 text-indigo-300 ring-1 ring-inset ring-indigo-400/20"><Activity size={17}/></div>
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-bold text-slate-200">{hostelName}</p>
-            <div className="mt-1 flex items-center gap-1.5 text-[10px] font-medium text-emerald-300"><span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"/>Workspace online</div>
-          </div>
-        </div>
-      </div>
-
-      <p className="relative px-7 pb-2 text-[10px] font-extrabold uppercase tracking-[0.16em] text-slate-600">Workspace</p>
-      <nav className="relative flex-1 space-y-1.5 px-3.5" aria-label="Main navigation">
-        {NAV.map(({ to, icon: Icon, desktop, helper }) => (
+function DesktopSidebar({ hostelName }) {
+  const { plan } = usePlan()
+  return (
+    <aside className="hidden w-56 shrink-0 flex-col overflow-y-auto bg-[#181c31] p-4 text-white md:flex lg:w-60">
+      <div className="px-2 pb-8 pt-4"><BrandMark/></div>
+      <p title={hostelName} className="mb-4 truncate rounded-lg border border-white/10 bg-white/5 px-3 py-2 text-sm text-slate-200">{hostelName}</p>
+      <nav className="flex-1 space-y-1" aria-label="Main navigation">
+        {NAV.map(({ to, icon: Icon, title, feature }) => (
           <NavLink key={to} to={to} end={to === '/'}
-            className={({ isActive }) => `group flex min-h-[54px] items-center gap-3 rounded-2xl px-3.5 transition-all ${
-              isActive
-                ? 'bg-gradient-to-r from-indigo-500 to-indigo-600 text-white shadow-[0_12px_30px_-16px_rgba(99,102,241,0.95)] ring-1 ring-inset ring-white/10'
-                : 'text-slate-400 hover:bg-white/[0.055] hover:text-white'
+            className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold transition-colors ${
+              isActive ? 'bg-indigo-500/25 text-indigo-100 ring-1 ring-inset ring-indigo-300/30' : 'text-slate-300 hover:bg-white/10 hover:text-white'
             }`}>
-            {({ isActive }) => <>
-              <div className={`grid h-9 w-9 flex-shrink-0 place-items-center rounded-xl transition-colors ${isActive ? 'bg-white/15' : 'bg-white/[0.035] group-hover:bg-white/[0.08]'}`}><Icon size={18} strokeWidth={2.1}/></div>
-              <div className="min-w-0">
-                <p className="text-[13px] font-bold leading-4">{desktop}</p>
-                <p className={`mt-0.5 truncate text-[10px] ${isActive ? 'text-indigo-100' : 'text-slate-600 group-hover:text-slate-500'}`}>{helper}</p>
-              </div>
-            </>}
+            <Icon size={19}/>{title}{!hasFeature(plan, feature) && <Lock size={13} className="ml-auto opacity-60"/>}
           </NavLink>
         ))}
       </nav>
-
-      <div className="relative m-4 rounded-2xl border border-white/10 bg-white/[0.045] p-2">
-        <div className="flex items-center gap-2.5 px-2 py-2">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 to-indigo-500 text-xs font-black text-white">A</div>
-          <div className="min-w-0 flex-1"><p className="text-xs font-bold text-slate-200">Administrator</p><p className="text-[10px] text-slate-500">Full access</p></div>
-          <ShieldCheck size={15} className="text-emerald-400"/>
-        </div>
-        <button onClick={logout} className="flex min-h-10 w-full items-center justify-center gap-2 rounded-xl text-xs font-bold text-slate-400 transition-colors hover:bg-rose-500/10 hover:text-rose-300"><LogOut size={15}/> Sign out</button>
-      </div>
+      <div className="mt-5 border-t border-white/10 pt-3"><SignOutButton/></div>
     </aside>
   )
 }
 
-function DesktopTopbar() {
-  const location = useLocation()
-  const current = NAV.find(item => activeFor(location.pathname, item.to))
-  const today = new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: '2-digit', month: 'short' }).format(new Date())
-  return (
-    <header className="hidden min-h-20 items-center justify-between border-b border-slate-200/70 bg-white/60 px-7 backdrop-blur-xl md:flex lg:px-9">
-      <div><p className="text-[10px] font-extrabold uppercase tracking-[0.15em] text-indigo-500">Admin workspace</p><p className="mt-1 text-sm font-bold text-slate-800">{current?.desktop || 'Smart Stay'}</p></div>
-      <div className="flex items-center gap-3">
-        <span className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-500 shadow-sm">{today}</span>
-        <span className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 ring-1 ring-inset ring-emerald-200/70"><span className="h-2 w-2 rounded-full bg-emerald-500"/>Live</span>
-      </div>
-    </header>
-  )
-}
-
-function MobileHeader() {
-  const location = useLocation()
-  const hostelName = localStorage.getItem('hostel_name') || 'Smart Stay'
-  const current = NAV.find(item => activeFor(location.pathname, item.to))
-  return (
-    <header className="flex min-h-[68px] items-center justify-between border-b border-slate-200/70 bg-white/80 px-4 backdrop-blur-xl md:hidden">
-      <BrandMark compact/>
-      <div className="min-w-0 text-right"><p className="max-w-[145px] truncate text-xs font-bold text-slate-800">{hostelName}</p><p className="mt-0.5 text-[10px] font-semibold text-indigo-500">{current?.desktop || 'Admin'}</p></div>
-    </header>
-  )
-}
-
 function MobileNav() {
+  const { plan } = usePlan()
   return (
-    <nav className="safe-bottom fixed inset-x-3 bottom-3 z-40 grid grid-cols-5 rounded-[22px] border border-white/80 bg-white/90 px-1.5 pt-1.5 shadow-[0_22px_50px_-16px_rgba(15,23,42,0.35)] backdrop-blur-xl md:hidden" aria-label="Mobile navigation">
-      {NAV.map(({ to, icon: Icon, label }) => (
+    <nav className="mobile-nav grid grid-cols-6 border-t border-slate-200 bg-white px-1 pt-1 md:hidden" aria-label="Mobile navigation">
+      {NAV.map(({ to, icon: Icon, label, feature }) => (
         <NavLink key={to} to={to} end={to === '/'}
-          className={({ isActive }) => `relative flex min-h-[55px] flex-col items-center justify-center gap-1 rounded-2xl text-[9px] font-extrabold transition-all ${isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-400 active:bg-slate-50'}`}>
-          {({ isActive }) => <><Icon size={19} strokeWidth={isActive ? 2.5 : 2}/><span>{label}</span>{isActive && <span className="absolute -bottom-0.5 h-1 w-4 rounded-full bg-indigo-500"/>}</>}
+          className={({ isActive }) => `flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl px-0.5 text-[11px] font-semibold transition-colors ${
+            isActive ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-50'
+          }`}>
+          <span className="relative"><Icon size={19}/>{!hasFeature(plan, feature) && <Lock size={10} className="absolute -right-2 -top-1"/>}</span>{label}
         </NavLink>
       ))}
     </nav>
@@ -127,16 +84,25 @@ function MobileNav() {
 }
 
 export default function Layout() {
+  const location = useLocation()
+  const hostelName = localStorage.getItem('hostel_name') || 'My Property'
+  const section = NAV.find(({ to }) => to === '/' ? location.pathname === '/' : location.pathname.startsWith(to))
   return (
-    <div className="flex h-[100dvh] min-h-screen overflow-hidden bg-[#f5f7fc]">
-      <DesktopSidebar/>
-      <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="pointer-events-none absolute right-0 top-0 h-80 w-80 rounded-full bg-violet-200/20 blur-3xl"/>
-        <DesktopTopbar/>
-        <MobileHeader/>
-        <main className="relative flex-1 overflow-y-auto px-3.5 py-5 pb-28 sm:px-5 sm:py-6 md:px-7 md:py-7 lg:px-9 lg:py-8"><Outlet/></main>
+    <div className="app-layout flex overflow-hidden">
+      <DesktopSidebar hostelName={hostelName}/>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex min-h-16 shrink-0 items-center gap-3 border-b border-slate-200 bg-white px-4 md:px-7 lg:px-9">
+          <div className="md:hidden"><BrandMark/></div>
+          <strong className="hidden text-sm font-semibold text-slate-800 md:block">{section?.title || 'Smart Stay'}</strong>
+          <span className="ml-auto min-w-0 truncate text-sm text-slate-600" title={hostelName}>{hostelName}</span>
+          <PlanBadge/>
+          <div className="md:hidden"><SignOutButton compact/></div>
+        </header>
+        <main key={location.pathname} className="min-w-0 flex-1 overflow-y-auto px-3.5 py-5 pb-20 sm:px-5 md:px-7 lg:px-9 lg:py-8">
+          <Outlet/>
+        </main>
+        <MobileNav/>
       </div>
-      <MobileNav/>
     </div>
   )
 }

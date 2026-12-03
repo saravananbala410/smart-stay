@@ -10,6 +10,8 @@ from datetime import date
 from app.database import get_db
 from app import models, schemas
 from app.auth import get_current_hostel
+from app.plans import enforce_limit
+from app.routers.tenants import lock_tenant_changes
 
 router = APIRouter()
 
@@ -42,6 +44,8 @@ def create_room(
     db: Session = Depends(get_db),
     current_hostel: models.Hostel = Depends(get_current_hostel)
 ):
+    enforce_limit(current_hostel, "rooms",
+                  db.query(models.Room).filter(models.Room.hostel_id == current_hostel.hostel_id).count())
     room = models.Room(
         hostel_id    = current_hostel.hostel_id,
         room_number  = payload.room_number,
@@ -64,6 +68,7 @@ def delete_room(
     db: Session = Depends(get_db),
     current_hostel: models.Hostel = Depends(get_current_hostel)
 ):
+    lock_tenant_changes(db, current_hostel.hostel_id)
     room = db.query(models.Room).filter(
         models.Room.room_id   == room_id,
         models.Room.hostel_id == current_hostel.hostel_id
