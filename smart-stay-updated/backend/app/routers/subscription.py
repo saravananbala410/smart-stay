@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 from app import models
 from app.auth import get_current_hostel
 from app.database import get_db
-from app.plans import BILLING_PERIODS, PAID_PLANS, PLANS, effective_plan, price_for
+from app.plans import BILLING_PERIODS, PAID_PLANS, PLANS, alerts_used, effective_plan, price_for
 
 router = APIRouter()
 platform_router = APIRouter()
@@ -49,6 +49,11 @@ class SubscriptionPurchase(BaseModel):
     plan: str
     months: int
     reference: str = Field(min_length=6, max_length=100)
+
+
+class PlanOverride(BaseModel):
+    plan: str
+    days: int = Field(default=365, ge=1, le=3650)
 
 
 class SubscriptionReview(BaseModel):
@@ -97,9 +102,11 @@ def my_subscription(db: Session = Depends(get_db), hostel: models.Hostel = Depen
         "plan": current,
         "plan_name": PLANS[current]["name"],
         "expires_at": hostel.plan_expires_at if current != "free" else None,
-        "limits": {"rooms": PLANS[current]["max_rooms"], "tenants": PLANS[current]["max_tenants"]},
+        "limits": {"rooms": PLANS[current]["max_rooms"], "tenants": PLANS[current]["max_tenants"],
+                   "alerts_per_month": PLANS[current]["alerts_per_month"]},
         "features": PLANS[current]["features"],
-        "usage": _usage(db, hostel.hostel_id),
+        "usage": {**_usage(db, hostel.hostel_id),
+                  "alerts_this_month": alerts_used(db, hostel.hostel_id, datetime.utcnow().strftime("%Y-%m"))},
         "plans": [{"key": key, **plan} for key, plan in PLANS.items()],
         "billing_periods": [{"months": m, "discount_percent": d} for m, d in BILLING_PERIODS.items()],
         "upi_configured": bool(platform_upi_id()),
@@ -211,3 +218,20 @@ def list_hostels(db: Session = Depends(get_db), _: models.Hostel = Depends(requi
         "plan": effective_plan(h), "expires_at": h.plan_expires_at, "created_at": h.created_at,
         **_usage(db, h.hostel_id),
     } for h in rows]
+
+
+@platform_router.patch("/hostels/{hostel_id}/plan")
+def set_hostel_plan(
+    hostel_id: int, payload: PlanOverride, db: Session = Depends(get_db),
+    _: models.Hostel = Depends(require_platform_admin),
+):
+    """Set a hostel's plan directly (testing, complimentary or offline-paid accounts)."""
+    if payload.plan not in PLANS:
+        raise HTTPException(status_code=422, detail="Unknown plan")
+    hostel = db.get(models.Hostel, hostel_id)
+    if not hostel:
+        raise HTTPException(status_code=404, detail="Hostel not found")
+    hostel.subscription_plan = payload.plan
+    hostel.plan_expires_at = None if payload.plan == "free" else datetime.utcnow() + timedelta(days=payload.days)
+    db.commit()
+    return {"hostel_id": hostel_id, "plan": effective_plan(hostel), "expires_at": hostel.plan_expires_at}

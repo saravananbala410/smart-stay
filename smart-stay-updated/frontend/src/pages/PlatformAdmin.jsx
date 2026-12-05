@@ -32,6 +32,14 @@ export default function PlatformAdmin() {
     } catch (err) { toast.error(apiErrorMessage(err, 'Could not update')) }
   }
 
+  const setPlan = async (hostel, plan) => {
+    if (!window.confirm(`Set ${hostel.name} to ${plan} for 1 year?`)) return
+    try {
+      await api.patch(`/platform/hostels/${hostel.hostel_id}/plan`, { plan, days: 365 })
+      toast.success(`${hostel.name} → ${plan}`); load()
+    } catch (err) { toast.error(apiErrorMessage(err, 'Could not change plan')) }
+  }
+
   if (error) return <div className="page-shell"><div className="card p-6 text-sm text-slate-600">{error}</div></div>
   const pending = payments.filter(p => p.status === 'PENDING')
 
@@ -75,7 +83,11 @@ export default function PlatformAdmin() {
               {hostels.map(h => (
                 <tr key={h.hostel_id}>
                   <td className="font-semibold">{h.name}</td><td className="text-xs">{h.email}</td>
-                  <td><span className="badge bg-indigo-50 text-indigo-700">{h.plan}</span></td>
+                  <td>
+                    <select value={h.plan} onChange={e => setPlan(h, e.target.value)} className="input !w-auto !py-1 text-xs">
+                      {['free', 'basic', 'pro', 'business', 'unlimited'].map(k => <option key={k} value={k}>{k}</option>)}
+                    </select>
+                  </td>
                   <td className="text-xs">{h.plan === 'free' ? '—' : dateText(h.expires_at)}</td>
                   <td className="text-right">{h.rooms}</td><td className="text-right">{h.tenants}</td>
                 </tr>

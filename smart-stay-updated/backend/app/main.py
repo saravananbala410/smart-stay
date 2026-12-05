@@ -112,6 +112,14 @@ try:
 except Exception as exc:
     print(f"[database] Payment uniqueness index skipped or failed: {exc}")
 
+try:
+    from app.database import SessionLocal
+    from app.demo_accounts import ensure_demo_accounts
+    with SessionLocal() as _session:
+        ensure_demo_accounts(_session)
+except Exception as exc:
+    print(f"[demo] Demo accounts skipped: {exc}")
+
 for directory in ("photos", "aadhaar"):
     (UPLOAD_DIR / directory).mkdir(parents=True, exist_ok=True)
 

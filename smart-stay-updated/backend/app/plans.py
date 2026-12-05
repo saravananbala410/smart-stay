@@ -14,49 +14,64 @@ from app import models
 from app.auth import get_current_hostel
 
 # Features that can be locked behind a paid plan.
-FEATURE_PAYMENTS = "payments"        # bills, UPI QR, tenant payment links, receipts, charges
-FEATURE_REPORTS = "reports"          # defaulters + monthly reports
-FEATURE_REMINDERS = "reminders"      # WhatsApp reminder batches
-FEATURE_NOTICES = "notices"          # notice board + SMS
+FEATURE_PAYMENTS = "payments"                # bills, UPI QR, manual UTR entry, receipts, charges
+FEATURE_ONLINE_PAYMENTS = "online_payments"  # payment gateway (Razorpay) with automatic entry
+FEATURE_REPORTS = "reports"                  # defaulters + monthly reports
+FEATURE_REMINDERS = "reminders"              # WhatsApp rent reminders (counts as an alert)
+FEATURE_NOTICES = "notices"                  # notice board + SMS to tenants (counts as an alert)
 
+# Keys stay stable (stored in the database); names and prices are what customers see.
 PLANS: dict[str, dict] = {
     "free": {
         "name": "Free",
         "price_monthly": 0,
-        "max_tenants": 10,
         "max_rooms": 5,
+        "max_tenants": 10,
+        "alerts_per_month": 0,
         "features": [],
         "highlights": ["Up to 5 rooms", "Up to 10 tenants", "Room availability", "Tenant records & documents"],
     },
     "basic": {
-        "name": "Basic",
-        "price_monthly": 299,
-        "max_tenants": 30,
-        "max_rooms": 15,
+        "name": "Starter",
+        "price_monthly": 399,
+        "max_rooms": 10,
+        "max_tenants": 40,
+        "alerts_per_month": 0,
         "features": [FEATURE_PAYMENTS],
-        "highlights": ["Up to 15 rooms", "Up to 30 tenants", "Rent bills & UPI QR", "Tenant payment links", "PDF receipts", "Electricity & extra charges"],
+        "highlights": ["Up to 10 rooms", "Up to 40 tenants", "Rent bills", "UPI QR payments", "Manual UTR entry & verification", "PDF receipts"],
     },
     "pro": {
-        "name": "Pro",
-        "price_monthly": 599,
-        "max_tenants": 100,
-        "max_rooms": 50,
-        "features": [FEATURE_PAYMENTS, FEATURE_REPORTS, FEATURE_REMINDERS, FEATURE_NOTICES],
-        "highlights": ["Up to 50 rooms", "Up to 100 tenants", "Everything in Basic", "WhatsApp reminders", "Reports & defaulters", "Notice board"],
+        "name": "Growth",
+        "price_monthly": 799,
+        "max_rooms": 12,
+        "max_tenants": 50,
+        "alerts_per_month": 0,
+        "features": [FEATURE_PAYMENTS, FEATURE_ONLINE_PAYMENTS, FEATURE_REPORTS],
+        "highlights": ["Up to 12 rooms", "Up to 50 tenants", "Everything in Starter", "Online payment gateway with auto entry (coming soon)", "Reports & defaulters"],
     },
     "business": {
-        "name": "Business",
-        "price_monthly": 1199,
-        "max_tenants": None,  # unlimited
+        "name": "Premium",
+        "price_monthly": 1299,
+        "max_rooms": 15,
+        "max_tenants": 60,
+        "alerts_per_month": 5,
+        "features": [FEATURE_PAYMENTS, FEATURE_ONLINE_PAYMENTS, FEATURE_REPORTS, FEATURE_REMINDERS, FEATURE_NOTICES],
+        "highlights": ["Up to 15 rooms", "Up to 60 tenants", "Everything in Growth", "5 tenant alerts / month (WhatsApp reminders, notices)"],
+    },
+    "unlimited": {
+        "name": "Unlimited",
+        "price_monthly": 2499,
         "max_rooms": None,
-        "features": [FEATURE_PAYMENTS, FEATURE_REPORTS, FEATURE_REMINDERS, FEATURE_NOTICES],
-        "highlights": ["Unlimited rooms", "Unlimited tenants", "Everything in Pro", "Priority support"],
+        "max_tenants": None,
+        "alerts_per_month": None,  # unlimited
+        "features": [FEATURE_PAYMENTS, FEATURE_ONLINE_PAYMENTS, FEATURE_REPORTS, FEATURE_REMINDERS, FEATURE_NOTICES],
+        "highlights": ["Unlimited rooms", "Unlimited tenants", "Everything in Premium", "Unlimited tenant alerts", "Priority support"],
     },
 }
 
 PAID_PLANS = [key for key, plan in PLANS.items() if plan["price_monthly"] > 0]
 BILLING_PERIODS = {1: 0, 3: 0, 6: 5, 12: 15}  # months -> discount percent
-TRIAL_PLAN = "pro"
+TRIAL_PLAN = "business"  # trial shows every feature (with Premium's limits)
 TRIAL_DAYS = 14
 
 
@@ -107,3 +122,23 @@ def enforce_limit(hostel: models.Hostel, kind: str, current_count: int) -> None:
             status_code=402,
             detail=f"Your {plan['name']} plan allows {limit} {kind}. Upgrade from the Plans page to add more.",
         )
+
+
+def alerts_used(db, hostel_id: int, month_year: str) -> int:
+    return db.query(models.AlertLog).filter(
+        models.AlertLog.hostel_id == hostel_id, models.AlertLog.month_year == month_year,
+    ).count()
+
+
+def consume_alert(db, hostel: models.Hostel, kind: str) -> None:
+    """Count one tenant alert (reminder batch or notice) against this month's quota, or raise 402."""
+    month_year = datetime.utcnow().strftime("%Y-%m")
+    plan = PLANS[effective_plan(hostel)]
+    limit = plan["alerts_per_month"]
+    if limit is not None and alerts_used(db, hostel.hostel_id, month_year) >= limit:
+        raise HTTPException(
+            status_code=402,
+            detail=f"You have used all {limit} tenant alerts for this month on the {plan['name']} plan. "
+                   "Upgrade to Unlimited or wait for next month.",
+        )
+    db.add(models.AlertLog(hostel_id=hostel.hostel_id, kind=kind, month_year=month_year))

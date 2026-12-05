@@ -11,7 +11,7 @@ import os, logging
 from app.database import get_db
 from app import models, schemas
 from app.auth import get_current_hostel
-from app.plans import FEATURE_PAYMENTS, FEATURE_REMINDERS, FEATURE_REPORTS, FEATURE_NOTICES, require_feature
+from app.plans import FEATURE_PAYMENTS, FEATURE_REMINDERS, FEATURE_REPORTS, FEATURE_NOTICES, require_feature, consume_alert
 
 plan_hostel = require_feature(FEATURE_NOTICES)
 
@@ -65,6 +65,7 @@ def create_notice(
     db: Session = Depends(get_db),
     current_hostel: models.Hostel = Depends(plan_hostel)
 ):
+    consume_alert(db, current_hostel, "notice")
     notice = models.Notice(
         hostel_id = current_hostel.hostel_id,
         title     = payload.title,

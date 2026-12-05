@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app import models, schemas
 from app.auth import get_current_hostel
-from app.plans import FEATURE_PAYMENTS, FEATURE_REMINDERS, FEATURE_REPORTS, FEATURE_NOTICES, require_feature
+from app.plans import FEATURE_PAYMENTS, FEATURE_REMINDERS, FEATURE_REPORTS, FEATURE_NOTICES, require_feature, consume_alert
 
 plan_hostel = require_feature(FEATURE_PAYMENTS)
 from app.billing import (
@@ -502,6 +502,7 @@ def prepare_monthly_reminders(
     current_hostel: models.Hostel = Depends(require_feature(FEATURE_REMINDERS)),
 ):
     month_bounds(month_year)
+    consume_alert(db, current_hostel, "reminder")
     ledgers = db.query(models.Payment).filter(
         models.Payment.hostel_id == current_hostel.hostel_id,
         models.Payment.month_year == month_year,

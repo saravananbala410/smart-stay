@@ -66,9 +66,10 @@ export default function Plans() {
         {sub.is_platform_admin && <Link to="/platform-admin" className="btn-ghost btn-sm border border-slate-200"><ShieldCheck size={14}/> Platform admin</Link>}
       </div>
 
-      <div className="card grid gap-4 p-5 sm:grid-cols-2">
+      <div className="card grid gap-4 p-5 sm:grid-cols-3">
         <UsageBar label="Rooms" used={sub.usage.rooms} limit={sub.limits.rooms}/>
         <UsageBar label="Active tenants" used={sub.usage.tenants} limit={sub.limits.tenants}/>
+        {sub.limits.alerts_per_month !== 0 && <UsageBar label="Tenant alerts this month" used={sub.usage.alerts_this_month} limit={sub.limits.alerts_per_month}/>}
       </div>
 
       {pending && (
@@ -78,7 +79,7 @@ export default function Plans() {
         </div>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
         {sub.plans.map(p => {
           const current = p.key === sub.plan
           return (

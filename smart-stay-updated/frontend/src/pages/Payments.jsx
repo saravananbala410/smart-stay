@@ -6,6 +6,7 @@ import { Plus, X, Zap, Droplets, Receipt, FileText, ChevronDown, ChevronUp, Aler
 import api, { apiAssetUrl } from '../api/axios'
 import toast from 'react-hot-toast'
 import PendingVerifications from '../components/PendingVerifications'
+import { hasFeature, usePlan } from '../plan'
 
 function Modal({ title, onClose, children }) {
   return (
@@ -149,7 +150,15 @@ export default function Payments() {
     } catch (err) { toast.error(err.response?.data?.detail || 'Could not create payment QR') }
   }
 
+  const { plan, reload: reloadPlan } = usePlan()
+  const canRemind = hasFeature(plan, 'reminders')
   const prepareReminders = async () => {
+    if (!canRemind) { toast.error('WhatsApp reminders are on the Premium and Unlimited plans.'); return }
+    const cap = plan?.limits?.alerts_per_month
+    if (cap != null && !window.confirm(`This uses 1 of your ${cap} tenant alerts this month (${plan.usage.alerts_this_month} used). Continue?`)) return
+    try { await sendReminders() } finally { reloadPlan() }
+  }
+  const sendReminders = async () => {
     try {
       const { data } = await api.post(`/payments/reminders/${month}`)
       setReminderBatch(data)
@@ -195,7 +204,7 @@ export default function Payments() {
           <input type="month" value={month} onChange={e => setMonth(e.target.value)}
             className="input !w-full sm:!w-auto text-sm font-semibold" />
           <button onClick={generateBills} className="btn-ghost btn-sm w-full sm:w-auto">Generate Bills</button>
-          <button onClick={prepareReminders} className="btn-success btn-sm w-full sm:w-auto"><Send size={13}/> WhatsApp</button>
+          <button onClick={prepareReminders} className={`btn-success btn-sm w-full sm:w-auto ${canRemind ? '' : 'opacity-60'}`}><Send size={13}/> WhatsApp{canRemind ? '' : ' 🔒'}</button>
           <button onClick={openElecModal}  className="btn-amber btn-sm w-full sm:w-auto"><Zap size={13}/> Electricity</button>
           <button onClick={openChargeModal} className="btn-ghost btn-sm border border-slate-200 w-full sm:w-auto"><Droplets size={13}/> Add Charge</button>
           <button onClick={openPayModal}   className="btn-primary btn-sm w-full sm:w-auto"><Plus size={13}/> Record Payment</button>

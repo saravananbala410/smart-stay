@@ -61,14 +61,14 @@ class SubscriptionAndVerificationTests(unittest.IsolatedAsyncioTestCase):
     async def test_new_signup_gets_trial_then_free_plan_is_limited(self):
         headers, hid = await self.register("trial@example.com")
         me = (await self.client.get("/api/subscription/", headers=headers)).json()
-        self.assertEqual(me["plan"], "pro")
+        self.assertEqual(me["plan"], "business")
         self.assertIsNotNone(me["expires_at"])
 
         # Trial expired -> free: payments locked, rooms capped at 5.
-        self.set_plan(hid, "pro", datetime.utcnow() - timedelta(days=1))
+        self.set_plan(hid, "business", datetime.utcnow() - timedelta(days=1))
         r = await self.client.get("/api/payments/", headers=headers)
         self.assertEqual(r.status_code, 402)
-        self.assertIn("Basic", r.json()["detail"])
+        self.assertIn("Starter", r.json()["detail"])
         self.assertEqual((await self.client.get("/api/reports/defaulters", headers=headers)).status_code, 402)
         for n in range(5):
             r = await self.client.post("/api/rooms/", headers=headers, json={
@@ -78,12 +78,75 @@ class SubscriptionAndVerificationTests(unittest.IsolatedAsyncioTestCase):
             "room_number": "R9", "sharing_type": "2", "base_rent": 5000, "total_beds": 2})
         self.assertEqual(r.status_code, 402)
 
-    async def test_basic_plan_allows_payments_but_not_reports(self):
+    async def test_starter_399_has_manual_upi_only(self):
         headers, hid = await self.register("basic@example.com")
         self.set_plan(hid, "basic", datetime.utcnow() + timedelta(days=10))
+        me = (await self.client.get("/api/subscription/", headers=headers)).json()
+        self.assertEqual((me["plan_name"], me["limits"]["rooms"], me["limits"]["tenants"]), ("Starter", 10, 40))
+        self.assertNotIn("online_payments", me["features"])
         self.assertEqual((await self.client.get("/api/payments/", headers=headers)).status_code, 200)
         self.assertEqual((await self.client.get("/api/reports/defaulters", headers=headers)).status_code, 402)
         self.assertEqual((await self.client.post("/api/payments/reminders/2026-08", headers=headers)).status_code, 402)
+        self.assertEqual((await self.client.post("/api/notices/", headers=headers, json={"title": "Hi", "content": "Test"})).status_code, 402)
+
+    async def test_growth_799_unlocks_online_payments_but_no_alerts(self):
+        headers, hid = await self.register("growth@example.com")
+        self.set_plan(hid, "pro", datetime.utcnow() + timedelta(days=10))
+        me = (await self.client.get("/api/subscription/", headers=headers)).json()
+        self.assertEqual(me["plan_name"], "Growth")
+        self.assertIn("online_payments", me["features"])
+        self.assertEqual((await self.client.get("/api/reports/defaulters", headers=headers)).status_code, 200)
+        self.assertEqual((await self.client.post("/api/payments/reminders/2026-08", headers=headers)).status_code, 402)
+        self.assertEqual((await self.client.post("/api/notices/", headers=headers, json={"title": "Hi", "content": "Test"})).status_code, 402)
+
+    async def test_premium_1299_allows_five_alerts_a_month_unlimited_has_no_cap(self):
+        headers, hid = await self.register("premium@example.com")
+        self.set_plan(hid, "business", datetime.utcnow() + timedelta(days=10))
+        me = (await self.client.get("/api/subscription/", headers=headers)).json()
+        self.assertEqual((me["limits"]["rooms"], me["limits"]["tenants"], me["limits"]["alerts_per_month"]), (15, 60, 5))
+        for _ in range(3):
+            self.assertEqual((await self.client.post("/api/payments/reminders/2026-08", headers=headers)).status_code, 200)
+        for _ in range(2):
+            r = await self.client.post("/api/notices/", headers=headers, json={"title": "Water", "content": "No water at 5pm"})
+            self.assertEqual(r.status_code, 201, r.text)
+        r = await self.client.post("/api/payments/reminders/2026-08", headers=headers)
+        self.assertEqual(r.status_code, 402)
+        self.assertIn("5 tenant alerts", r.json()["detail"])
+        me = (await self.client.get("/api/subscription/", headers=headers)).json()
+        self.assertEqual(me["usage"]["alerts_this_month"], 5)
+
+        self.set_plan(hid, "unlimited", datetime.utcnow() + timedelta(days=10))
+        for _ in range(3):
+            self.assertEqual((await self.client.post("/api/payments/reminders/2026-08", headers=headers)).status_code, 200)
+
+    async def test_platform_admin_can_switch_any_plan(self):
+        headers, hid = await self.register("switch@example.com")
+        admin_headers, _ = await self.register("owner@platform-example.com")
+        r = await self.client.patch(f"/api/platform/hostels/{hid}/plan", headers=headers, json={"plan": "unlimited"})
+        self.assertEqual(r.status_code, 403)
+        r = await self.client.patch(f"/api/platform/hostels/{hid}/plan", headers=admin_headers, json={"plan": "unlimited"})
+        self.assertEqual(r.json()["plan"], "unlimited")
+        r = await self.client.patch(f"/api/platform/hostels/{hid}/plan", headers=admin_headers, json={"plan": "free"})
+        self.assertEqual(r.json()["plan"], "free")
+        self.assertEqual((await self.client.get("/api/payments/", headers=headers)).status_code, 402)
+
+    async def test_demo_accounts_one_login_per_plan(self):
+        from app.demo_accounts import ensure_demo_accounts
+        with patch.dict(os.environ, {"DEMO_ACCOUNTS_PASSWORD": "short"}):
+            with self.Session() as s:
+                self.assertEqual(ensure_demo_accounts(s), [])
+        with patch.dict(os.environ, {"DEMO_ACCOUNTS_PASSWORD": "Demo-Check-2026!"}):
+            for _ in range(2):  # idempotent
+                with self.Session() as s:
+                    emails = ensure_demo_accounts(s)
+        self.assertEqual(len(emails), 5)
+        for key in ("free", "basic", "pro", "business", "unlimited"):
+            r = await self.client.post("/auth/login", json={"email": f"demo-{key}@example.com", "password": "Demo-Check-2026!"})
+            self.assertEqual(r.status_code, 200, r.text)
+            h = {"Authorization": f"Bearer {r.json()['access_token']}"}
+            me = (await self.client.get("/api/subscription/", headers=h)).json()
+            self.assertEqual(me["plan"], key)
+            self.assertEqual((me["usage"]["rooms"], me["usage"]["tenants"]), (2, 2))
 
     async def test_purchase_and_platform_approval_activates_plan(self):
         headers, hid = await self.register("buyer@example.com")
@@ -91,7 +154,7 @@ class SubscriptionAndVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.set_plan(hid, "free", None)
 
         quote = (await self.client.get("/api/subscription/quote?plan=basic&months=12", headers=headers)).json()
-        self.assertEqual(quote["amount"], round(299 * 12 * 0.85))
+        self.assertEqual(quote["amount"], round(399 * 12 * 0.85))
         qr = await self.client.get(quote["qr_image_url"], headers=headers)
         self.assertEqual(qr.headers["content-type"], "image/png")
 

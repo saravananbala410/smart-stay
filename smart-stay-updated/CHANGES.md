@@ -1,3 +1,20 @@
+# Smart-Stay v4.1 — New plan pricing, alert quota, developer test logins
+
+| Plan (key) | ₹/month | Rooms | Active tenants | What it unlocks |
+|---|---|---|---|---|
+| Free (`free`) | 0 | 5 | 10 | Rooms, availability, tenant records |
+| Starter (`basic`) | 399 | 10 | 40 | Bills, UPI QR, manual UTR entry, receipts. **No gateway, no alerts** |
+| Growth (`pro`) | 799 | 12 | 50 | + online payment gateway (coming soon), reports. **No alerts** |
+| Premium (`business`) | 1299 | 15 | 60 | + WhatsApp reminders & notices, **5 alerts/month** |
+| Unlimited (`unlimited`) | 2499 | ∞ | ∞ | Everything, unlimited alerts |
+
+- An "alert" = one WhatsApp reminder batch or one notice post. Counted per calendar month (`alert_logs` table).
+- Trial (14 days) is now Premium. Existing hostels keep their current plan key.
+- Platform admin can set any hostel's plan from `/platform-admin` (testing / complimentary accounts).
+- `DEMO_ACCOUNTS_PASSWORD` env: creates `demo-<plan>@example.com` logins with sample data at startup.
+
+---
+
 # Smart-Stay v4.0 — Subscriptions, payment verification, password reset fixes
 
 ## Bug fixes

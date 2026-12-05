@@ -220,3 +220,14 @@ class SubscriptionPayment(Base):
     created_at     = Column(DateTime, server_default=func.now())
     reviewed_at    = Column(DateTime, nullable=True)
     hostel         = relationship("Hostel")
+
+
+class AlertLog(Base):
+    """One tenant alert sent by a hostel (reminder batch or notice). Used for the monthly quota."""
+    __tablename__ = "alert_logs"
+    alert_id   = Column(Integer, primary_key=True, index=True)
+    hostel_id  = Column(Integer, ForeignKey("hostels.hostel_id"), nullable=False)
+    kind       = Column(String(20), nullable=False)
+    month_year = Column(String(7), nullable=False)
+    created_at = Column(DateTime, server_default=func.now())
+    __table_args__ = (Index("ix_alert_logs_hostel_month", "hostel_id", "month_year"),)
